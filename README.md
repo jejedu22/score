@@ -11,7 +11,7 @@ Plusieurs matchs peuvent se jouer en même temps : on forme les équipes à l'av
 chaque match reçoit un numéro de table, et le score total est saisi à la fin depuis n'importe quel
 terminal. Un joueur ne peut pas être à deux tables, et un score ne peut être saisi qu'une fois.
 
-Les tours peuvent être **planifiés automatiquement** (onglet Partie → « Planifier des tours ») :
+Les tours peuvent être **planifiés automatiquement** (onglet Parties → « Planifier des tours ») :
 on coche les joueurs présents et le nombre de tours, et `planner.js` répartit les tables en évitant
 d'abord qu'un joueur rejoue avec un même partenaire (parties déjà jouées dans l'événement comprises),
 puis de retrouver les mêmes adversaires. Si le nombre de joueurs n'est pas un multiple de 4, les
@@ -28,7 +28,7 @@ d'égalité possible en phase finale.
 Un événement peut être **clos** : il passe en consultation seule (plus de saisie, correction ni
 planification) et peut être rouvert.
 
-**Réglages de partie** (onglet Événements → « Réglages ») : saisie du score final ou **donne par donne**
+**Paramètres de partie** (accueil → « Préparer » l'événement) : saisie du score final ou **donne par donne**
 (belote coinchée), fin de partie en points ou en nombre de donnes, décompte « enchère seule » ou
 « enchère + points faits » (points de la défense calculés automatiquement), arrondi à la dizaine,
 et jeu de couleurs propre à l'événement. Les règles de décompte sont dans `public/coinche.js`,
@@ -37,6 +37,10 @@ contrats 80 à 160 et capot (250), coinche ×2, surcoinche ×4. En « enchère +
 chute : la défense marque 160 + contrat. En « enchère seule » : la belote ne compte que pour atteindre
 le contrat (aucun point), chute : la défense marque le contrat. Plusieurs téléphones peuvent suivre et saisir la même partie : une donne
 saisie en double est refusée.
+
+**Écrans** : l'accueil liste les événements ; « Préparer » règle les paramètres, puis les joueurs
+(et équipes) ; toucher un événement ouvre son écran de jeu (`#evenement/<id>`, lien partageable),
+avec seulement les onglets Parties et Classement.
 
 Chaque partie a sa **feuille de points** sur un écran à part, à l'adresse `#feuille/<id>` : on peut
 l'ouvrir directement sur le téléphone de la table ou partager son lien. Elle affiche les totaux, le
