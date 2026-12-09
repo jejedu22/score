@@ -32,6 +32,11 @@
   body { margin:0; font:16px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
   header { padding:14px 16px; font-size:20px; font-weight:700; display:flex; align-items:center; gap:10px; }
   header .logo { width:32px; height:32px; border-radius:8px; flex:0 0 auto; }
+  #htitle { display:flex; align-items:center; gap:10px; min-width:0; }
+  #htitle .htext { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hback { flex:0 0 auto; width:40px; height:40px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); font-size:20px; }
+  body:not(.event-screen) > nav { display:none; }
+  .card .settings { background:none; padding:0; margin:0; }
   nav { display:flex; gap:6px; padding:0 16px 8px; }
   nav button { flex:1; padding:10px 4px; font-size:15px !important; border:0; border-radius:10px; background:var(--card); color:var(--ink); font:inherit; font-weight:600; }
   nav button.on { background:var(--accent); color:#fff; }
@@ -129,12 +134,11 @@
 </style>
 </head>
 <body>
-<header><img class="logo" src="icons/icon.svg" alt="" width="32" height="32">Score Belote <small id="status" role="status" style="color:var(--danger);font-size:13px"></small></header>
+<header><span id="htitle"></span><small id="status" role="status" style="color:var(--danger);font-size:13px"></small></header>
+<!-- Onglets de l'écran d'un événement (jeu) ; masqués sur l'accueil et la préparation -->
 <nav>
-  <button data-tab="classement" class="on">Classement</button>
-  <button data-tab="partie">Parties</button>
-  <button data-tab="joueurs">Joueurs</button>
-  <button data-tab="evenements">Événements</button>
+  <button data-tab="partie" class="on">Parties</button>
+  <button data-tab="classement">Classement</button>
 </nav>
 <main id="app"></main>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -144,7 +148,10 @@
 let state = { events:[], players:[], games:[], rests:[], teams:[], deals:[], roster:[] };
 const EVENT_KEY = 'belote-evenement';
 let eventId = (() => { try { return localStorage.getItem(EVENT_KEY) || ''; } catch { return ''; } })();
-let tab = 'classement';
+// Écrans : accueil (événements), préparation d'un événement, jeu d'un événement (onglets Parties / Classement).
+// Chacun a son adresse (#preparer/<id>, #evenement/<id>) : bouton retour du téléphone, lien partageable.
+let screen = 'home';
+let tab = 'partie';
 let playerView = null;   // id du joueur dont la fiche est affichée (par-dessus l'onglet courant)
 // Tri du tableau de classement (mémorisé sur l'appareil) ; 'rank' = classement officiel
 const SORT_KEY = 'belote-tri';
@@ -189,7 +196,7 @@ async function refresh(force) {
     const next = await r.json();
     const changed = JSON.stringify(next) !== JSON.stringify(state) || !loaded;
     state = next;
-    if (!loaded) { loaded = true; if (sheetView) return onRoute(); }   // feuille ouverte par lien : aller sur son événement
+    if (!loaded) { loaded = true; setOnline(true); return onRoute(); }   // premier chargement : écran de l'adresse
     const typing = ['INPUT', 'SELECT'].includes(document.activeElement?.tagName);
     if (changed && (force || !typing)) render();
     setOnline(!r.headers.get('X-Offline'));
@@ -218,7 +225,8 @@ async function act(fn, done) {
     await refresh(true); render();
     const message = typeof done === 'function' ? done(result) : done;
     if (message) toast(message);
-  } catch (e) { toast(e.message, true); await refresh(true); render(); }   // erreur : afficher l'état réel
+    return true;
+  } catch (e) { toast(e.message, true); await refresh(true); render(); return false; }   // erreur : afficher l'état réel
   finally { busy = false; document.body.classList.remove('busy'); }
 }
 function setOnline(ok) {
@@ -239,16 +247,15 @@ const eventsRecentFirst = () => [...state.events].sort((x, y) => y.createdAt - x
 function currentEvent() {
   return state.events.find(e => e.id === eventId) || eventsRecentFirst()[0] || null;
 }
-function pickEvent(id) {
+function selectEvent(id) {
   eventId = id;
   try { localStorage.setItem(EVENT_KEY, id); } catch {}
   draft = { a1:'', a2:'', b1:'', b2:'', ta:'', tb:'', sa:'', sb:'', err:'' };
   // Sélections propres à l'événement précédent
   pickExisting = new Set();
   planDraft.players = null;
-  hideToast();
   teamDraft = { p1:'', p2:'', name:'' };
-  render();
+  settingsDraft = null;
 }
 const eventGames = ev => state.games.filter(g => g.eventId === ev?.id);
 const isPending = g => g.sa === null;
@@ -333,37 +340,40 @@ function withRanks(st) {
 
 const THEMES = { vert:'#1f6b4a', bleu:'#1d5fa8', bordeaux:'#8e2440', violet:'#5b3fa6', orange:'#a8500a', ardoise:'#3d4f63' };
 function applyTheme() {
-  const theme = currentEvent()?.theme ?? 'vert';
+  const theme = screenEvent()?.theme ?? 'vert';
   document.documentElement.dataset.theme = theme;
   document.querySelector('meta[name=theme-color]').content = THEMES[theme] ?? THEMES.vert;
 }
 
+// Événement de l'écran courant (l'accueil n'en a pas)
+const screenEvent = () => (screen === 'home' ? null : state.events.find(e => e.id === eventId) ?? null);
+
 function render() {
+  const ev = screenEvent();
   applyTheme();
+  document.body.classList.toggle('sheet', !!sheetView);
+  document.body.classList.toggle('event-screen', screen === 'event' && !!ev && !sheetView);
+  renderHeader(ev);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const app = document.getElementById('app');
-  document.body.classList.toggle('sheet', !!sheetView);
   if (sheetView) { app.innerHTML = viewSheet(sheetView); return; }
   if (playerView && state.players.some(p => p.id === playerView)) { app.innerHTML = viewPlayer(playerView); return; }
   playerView = null;
-  const view = { classement:viewRanking, partie:viewGame, joueurs:viewPlayers, evenements:viewEvents }[tab]();
-  app.innerHTML = (tab === 'evenements' ? '' : eventBar()) + view;
+  if (screen !== 'home' && !ev) { app.innerHTML = loaded ? viewHome() : '<div class="card muted">Chargement…</div>'; return; }
+  app.innerHTML = screen === 'home' ? viewHome() : screen === 'prepare' ? viewPrepare(ev) : tab === 'classement' ? viewRanking() : viewGame();
 }
-
-function eventBar() {
-  const ev = currentEvent();
-  if (!ev) return '';
-  const opts = eventsRecentFirst().map(e =>
-    `<option value="${e.id}" ${e.id === ev.id ? 'selected' : ''}>${esc(e.name)} · ${fmtDate(e.createdAt)}${isClosed(e) ? ' · clos' : ''}</option>`).join('');
-  return `<div class="eventbar"><select onchange="pickEvent(this.value)" aria-label="Événement">${opts}</select>
-    <button class="iconbtn" title="Paramètres de l'événement" aria-label="Paramètres de l'événement" onclick="openSettings('${ev.id}')">⚙</button></div>`;
+function renderHeader(ev) {
+  const logo = '<img class="logo" src="icons/icon.svg" alt="" width="32" height="32">';
+  document.getElementById('htitle').innerHTML = !ev ? `${logo}<span class="htext">Score Belote</span>`
+    : `<button class="hback" onclick="goHome()" aria-label="Retour aux événements" title="Événements">←</button>
+      <span class="htext">${esc(ev.name)}${screen === 'prepare' ? ' <small class="muted">· préparation</small>' : ''}</span>
+      ${isClosed(ev) ? '<span class="badge">🔒 Clos</span>' : ''}`;
 }
 // Écran vide : explication et bouton vers l'étape suivante
 const emptyState = (text, label, action) => `<div class="card empty"><p>${text}</p>
   ${label ? `<button class="btn" onclick="${action}">${label}</button>` : ''}</div>`;
-const goTab = t => `tab='${t}';playerView=null;render();window.scrollTo(0,0)`;
-const noEvent = () => emptyState('Aucun événement pour l\'instant. Commencez par en créer un : une soirée, un tournoi…',
-  'Créer un événement', goTab('evenements') + ";setTimeout(()=>document.getElementById('ename')?.focus())");
+const goTab = t => `tab='${t}';playerView=null;hideToast();render();window.scrollTo(0,0)`;
+const noEvent = () => emptyState('Aucun événement choisi.', 'Retour aux événements', 'goHome()');
 
 // Score en direct d'une partie saisie donne par donne
 function liveScore(g) {
@@ -375,7 +385,7 @@ function liveScore(g) {
 
 function closedBanner(ev) {
   return isClosed(ev) ? `<div class="card closed">🔒 Événement clos le ${fmtDate(ev.closedAt)} : consultation seule.
-    Il peut être rouvert dans l'onglet « Événements ».</div>` : '';
+    Il peut être rouvert depuis la liste des événements (←).</div>` : '';
 }
 
 // Tableau de classement triable : joueurs (fiche cliquable) ou équipes
@@ -483,12 +493,15 @@ function viewGame() {
   const note = finishedNote ? `<div class="card champion" style="font-size:16px">${finishedNote}
     <button class="link" style="padding:0 0 0 6px" onclick="finishedNote='';render()">OK</button></div>` : '';
   const header = note + rulesNote(ev) + (pending.length ? `<h2 class="section">Parties en cours (${pending.length})</h2>` : '') + restNote + matchCards(pending, ev);
-  if (isTeamEvent(ev)) return ev.groups
-    ? header + viewUpcoming(ev, round) + viewTournament(ev) + viewTeams(ev)
-    : viewTeams(ev) + header + teamMatchForm(ev, pending) + viewTournament(ev);   // d'abord former les équipes
+  if (isTeamEvent(ev)) {
+    if (!ev.groups && eventTeams(ev).length < 2) return header + emptyState(`Il faut au moins 2 équipes pour jouer.
+      Les équipes se forment en préparant l'événement (← puis « Préparer »).`);
+    return ev.groups ? header + viewUpcoming(ev, round) + viewTournament(ev)
+      : header + teamMatchForm(ev, pending) + viewTournament(ev);
+  }
   const roster = rosterPlayers(ev);
   if (roster.length < 4) return header + emptyState(`Il faut au moins 4 joueurs inscrits pour jouer
-    (${roster.length ? `${roster.length} pour l'instant` : 'aucun pour l\'instant'}).`, 'Inscrire des joueurs', goTab('joueurs'));
+    (${roster.length ? `${roster.length} pour l'instant` : 'aucun pour l\'instant'}). Les joueurs s'inscrivent en préparant l'événement (← puis « Préparer »).`);
   const atTable = {};
   for (const g of pending) for (const id of [...g.a, ...g.b]) atTable[id] = g.table;
   const free = roster.filter(p => !atTable[p.id]).length;
@@ -512,8 +525,7 @@ function rulesNote(ev) {
   if (ev.entry !== 'deals') return '';
   const end = ev.endType === 'points' ? `partie en ${ev.endValue} points` : `partie en ${ev.endValue} donne${ev.endValue > 1 ? 's' : ''}`;
   return `<p class="muted">Donne par donne · ${end} · ${ev.count === 'points' ? 'enchère + points faits' : 'enchère seule'}
-    · ${ev.rounding ? 'arrondi à la dizaine' : 'sans arrondi'}
-    ${isClosed(ev) ? '' : `· <button class="link" style="padding:0" onclick="openSettings('${ev.id}')">modifier</button>`}</p>`;
+    · ${ev.rounding ? 'arrondi à la dizaine' : 'sans arrondi'}</p>`;
 }
 // Saisie directe du score final d'une partie (aussi possible en mode donne par donne)
 function totalScoreForm(g) {
@@ -539,7 +551,7 @@ const gameDeals = g => state.deals.filter(d => d.gameId === g.id).sort((x, y) =>
 const dealTotals = deals => deals.reduce(([a, b], d) => [a + d.pa, b + d.pb], [0, 0]);
 const sideShort = (g, k) => side(g, k);
 
-// Carte compacte dans l'onglet Partie : score en direct et accès à la feuille de points
+// Carte compacte dans l'onglet Parties : score en direct et accès à la feuille de points
 function dealCard(g, ev) {
   const deals = gameDeals(g);
   const [sa, sb] = dealTotals(deals);
@@ -581,18 +593,29 @@ function dealForm(g, ev) {
 
 // --- Feuille de points : un écran par partie, à l'adresse #feuille/<id> (lien partageable) ---
 let sheetView = null, sheetFromApp = false, loaded = false, wakeLock = null;
-const sheetFromHash = () => (location.hash.match(/^#feuille\/([0-9a-f]{10})$/) || [])[1] || null;
+function parseHash() {
+  const m = location.hash.match(/^#(evenement|preparer|feuille)\/([0-9a-f]{10})$/);
+  return m ? { kind:m[1], id:m[2] } : { kind:'accueil' };
+}
 function openSheet(id) { sheetFromApp = true; location.hash = 'feuille/' + id; }
 function closeSheet() {
   if (sheetFromApp) return history.back();   // retour à l'écran d'où l'on vient
-  history.replaceState(null, '', location.pathname + location.search);
+  // Feuille ouverte par lien : retour à l'écran de son événement
+  const g = state.games.find(x => x.id === sheetView);
+  history.replaceState(null, '', g ? '#evenement/' + g.eventId : location.pathname + location.search);
   onRoute();
 }
+function openEvent(id) { tab = 'partie'; location.hash = 'evenement/' + id; }
+function openPrepare(id) { location.hash = 'preparer/' + id; }
+function goHome() { history.pushState(null, '', location.pathname + location.search); onRoute(); }
 function onRoute() {
-  sheetView = sheetFromHash();
+  const r = parseHash();
+  sheetView = r.kind === 'feuille' ? r.id : null;
   if (!sheetView) sheetFromApp = false;
-  const g = state.games.find(x => x.id === sheetView);
-  if (g && g.eventId !== eventId) { eventId = g.eventId; try { localStorage.setItem(EVENT_KEY, eventId); } catch {} }
+  const id = sheetView ? state.games.find(g => g.id === sheetView)?.eventId : r.id;
+  if (id && id !== eventId) selectEvent(id);
+  screen = r.kind === 'preparer' ? 'prepare' : r.kind === 'accueil' ? 'home' : 'event';
+  playerView = null;
   keepAwake();
   render();
   window.scrollTo(0, 0);
@@ -704,22 +727,22 @@ let tourDraft = { groups:'2', koSize:'4' };
 
 function viewTeams(ev) {
   const teams = eventTeams(ev);
-  const locked = !!ev.groups;
+  const locked = !!ev.groups || isClosed(ev);
   const list = teams.map(t => `<div class="game"><div><b>${esc(t.name)}</b>${t.grp !== null ? ` <span class="badge">${groupName(t.grp)}</span>` : ''}
       ${teamPlayers(t, x => `<br><span class="muted">${x}</span>`)}</div>
-      <div class="actions"><button class="link" onclick="renameTeam('${t.id}')">Renommer</button>
-      ${locked ? '' : `<button class="ghost" onclick="removeTeam('${t.id}')">Retirer</button>`}</div></div>`).join('');
+      ${isClosed(ev) ? '' : `<div class="actions"><button class="link" onclick="renameTeam('${t.id}')">Renommer</button>
+      ${locked ? '' : `<button class="ghost" onclick="removeTeam('${t.id}')">Retirer</button>`}</div>`}</div>`).join('');
   const taken = new Set(teams.flatMap(t => t.players));
   const pick = k => `<select onchange="teamDraft.${k}=this.value" aria-label="Joueur ${k === 'p1' ? 1 : 2} (facultatif)">
     <option value="">Joueur ${k === 'p1' ? 1 : 2}</option>${rosterPlayers(ev).filter(p => !taken.has(p.id)).map(p =>
       `<option value="${p.id}" ${teamDraft[k] === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
-  const form = locked ? '<p class="muted">Le tournoi est lancé : les équipes sont figées.</p>'
+  const form = isClosed(ev) ? '' : ev.groups ? '<p class="muted">Le tournoi est lancé : les équipes sont figées.</p>'
     : `<div class="grid2" style="margin-top:8px">${pick('p1')}${pick('p2')}</div>
       <div class="row" style="margin-top:8px"><input placeholder="Nom de l'équipe" aria-label="Nom de l'équipe" maxlength="40"
         value="${esc(teamDraft.name)}" oninput="teamDraft.name=this.value">
       <button class="btn fit" onclick="addTeam()">Ajouter</button></div>`;
   return `<div class="card"><h2>Équipes (${teams.length})</h2>${list || '<p class="muted">Aucune équipe pour l\'instant.</p>'}${form}
-    ${locked ? '' : '<p class="muted" style="margin-bottom:0">Un nom suffit : les joueurs sont facultatifs (choisis parmi ceux de l\'onglet « Joueurs »). Sans nom, l\'équipe prend celui de ses joueurs.</p>'}</div>`;
+    ${locked ? '' : '<p class="muted" style="margin-bottom:0">Un nom suffit : les joueurs sont facultatifs (choisis parmi les joueurs inscrits ci-dessous). Sans nom, l\'équipe prend celui de ses joueurs.</p>'}</div>`;
 }
 
 function teamMatchForm(ev, pending) {
@@ -1010,29 +1033,21 @@ function delGame(id) {
 
 // Joueurs de l'événement affiché ; on peut reprendre des joueurs d'autres événements
 let pickExisting = new Set();
-function viewPlayers() {
-  const ev = currentEvent();
-  if (!ev) return noEvent();
+function viewPlayers(ev) {
   const roster = rosterPlayers(ev);
   const inRoster = new Set(roster.map(p => p.id));
   const others = sortedPlayers().filter(p => !inRoster.has(p.id));
   const used = id => state.games.some(g => [...g.a, ...g.b].includes(id)) || state.teams.some(t => t.players.includes(id));
   const list = roster.map(p => `<div class="game"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}</button>
     ${isClosed(ev) ? '' : `<button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div>`).join('');
-  if (isClosed(ev)) return closedBanner(ev) + `<div class="card"><h2>Joueurs (${roster.length})</h2>${list || '<span class="muted">Aucun joueur.</span>'}</div>`;
+  if (isClosed(ev)) return (isTeamEvent(ev) ? viewTeams(ev) : '') + `<div class="card"><h2>Joueurs (${roster.length})</h2>${list || '<span class="muted">Aucun joueur.</span>'}</div>`;
   const otherList = others.map(p => {
     const orphan = !state.roster.some(r => r.playerId === p.id) && !used(p.id);
     return `<div class="game"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"
       ${pickExisting.has(p.id) ? 'checked' : ''} onchange="pickExisting[this.checked ? 'add' : 'delete']('${p.id}');render()">${esc(p.name)}</label>
       ${orphan ? `<button class="ghost" onclick="delPlayer('${p.id}')">Supprimer</button>` : ''}</div>`;
   }).join('');
-  const step = newSetup === ev.id ? `<div class="card" style="border:2px solid var(--accent)">
-    <p class="muted" style="margin:0">Étape 2 sur 3</p><h2 style="margin-top:2px">Joueurs de « ${esc(ev.name)} »</h2>
-    <p class="muted" style="margin-top:-4px">Inscrivez les joueurs : nouveaux noms ou joueurs d'autres événements.
-    ${isTeamEvent(ev) ? 'En équipes, c\'est facultatif : un nom d\'équipe suffit.' : ''}</p>
-    <button class="btn" style="width:100%" onclick="newSetup=null;tab='partie';render();window.scrollTo(0,0)">
-      Continuer vers les ${isTeamEvent(ev) ? 'équipes et parties' : 'parties'} →</button></div>` : '';
-  return step + `<div class="card"><h2>Ajouter un joueur</h2>
+  return (isTeamEvent(ev) ? viewTeams(ev) : '') + `<div class="card"><h2>Ajouter un joueur</h2>
     <form class="row" onsubmit="addPlayer(event)"><input id="pname" placeholder="Prénom" aria-label="Prénom" maxlength="40"
       autocomplete="off" list="known-players">
     <datalist id="known-players">${others.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
@@ -1111,25 +1126,23 @@ const MODE_HELP = {
   individual: 'Les partenaires changent à chaque partie ; classement par joueur.',
   team: 'Paires fixes inscrites au départ ; classement par équipe, tournoi possible (poules puis phase finale).',
 };
-function viewEvents() {
-  const cur = currentEvent();
+function viewHome() {
   const list = eventsRecentFirst().map(e => {
     const n = finishedGames(e).length, todo = eventGames(e).length - n;
     const kind = e.groups ? 'Tournoi' : isTeamEvent(e) ? 'Équipes' : 'Individuel';
     const played = n ? `${n} partie${n > 1 ? 's' : ''} jouée${n > 1 ? 's' : ''}` : 'aucune partie jouée';
-    // Toucher l'événement l'ouvre ; les actions secondaires sont en dessous
-    return `<div class="evrow ${e.id === cur?.id ? 'current' : ''}">
+    // Toucher l'événement ouvre son écran de jeu ; la préparation et la gestion sont en dessous
+    return `<div class="evrow">
       <button class="evmain" onclick="openEvent('${e.id}')" aria-label="Ouvrir ${esc(e.name)}">
-        <b>${esc(e.name)}</b> <span class="badge">${kind}</span>${isClosed(e) ? ' <span class="badge">🔒 Clos</span>' : ''}
-        ${e.id === cur?.id ? ' <span class="badge" style="color:var(--accent);border-color:var(--accent)">affiché</span>' : ''}<br>
+        <b>${esc(e.name)}</b> <span class="badge">${kind}</span>${isClosed(e) ? ' <span class="badge">🔒 Clos</span>' : ''}<br>
         <span class="muted">${fmtDate(e.createdAt)} · ${played}${todo ? ` · ${todo} à jouer` : ''}</span></button>
       <div class="evactions">
-        <button class="link" onclick="toggleSettings('${e.id}')">Paramètres</button>
+        <button class="link" onclick="openPrepare('${e.id}')">Préparer</button>
         <button class="link" onclick="renameEvent('${e.id}')">Renommer</button>
         ${isClosed(e) ? `<button class="link" onclick="reopenEvent('${e.id}')">Rouvrir</button>`
           : `<button class="link" onclick="closeEvent('${e.id}')">Clore</button>`}
         <button class="ghost" onclick="delEvent('${e.id}')">Supprimer</button>
-      </div>${settingsFor === e.id ? settingsPanel(e) : ''}</div>`;
+      </div></div>`;
   }).join('');
   return `<div class="card"><h2>Nouvel événement</h2>
     <form onsubmit="addEvent(event)"><input id="ename" placeholder="Ex. Tournoi de Noël" aria-label="Nom de l'événement" maxlength="40" autocomplete="off">
@@ -1139,23 +1152,16 @@ function viewEvents() {
       <option value="team">Équipes fixes</option></select>
     <button class="btn fit">Créer</button></div></form>
     <p class="muted" id="emode-help" style="margin-bottom:0">${MODE_HELP.individual}</p></div>
-    <div class="card"><h2>Événements (${state.events.length})</h2>${list || '<span class="muted">Aucun événement.</span>'}</div>`;
+    <div class="card"><h2>Événements (${state.events.length})</h2>${list || '<span class="muted">Aucun événement pour l\'instant : créez-en un ci-dessus.</span>'}
+    ${list ? '<p class="muted" style="margin-bottom:0">Touchez un événement pour jouer ; « Préparer » règle ses paramètres et ses joueurs.</p>' : ''}</div>`;
 }
-// Paramètres de partie d'un événement (un seul panneau ouvert à la fois)
-let settingsFor = null, settingsDraft = null;
-// Parcours de création d'un événement : 1. paramètres → 2. joueurs → 3. parties
-let newSetup = null;   // id de l'événement en cours de création (null hors parcours)
+// Paramètres de partie de l'événement en préparation (brouillon jusqu'à l'enregistrement)
+let settingsDraft = null;
 const settingsOf = e => ({ entry:e.entry, endType:e.endType, endValue:String(e.endValue), count:e.count, rounding:e.rounding, theme:e.theme });
-function toggleSettings(id) {
-  settingsFor = settingsFor === id ? null : id;
-  settingsDraft = null;
-  newSetup = null;
-  render();
-}
+const settingsDirty = e => !!settingsDraft && JSON.stringify(settingsDraft) !== JSON.stringify(settingsOf(e));
 function settingsPanel(e) {
   const s = settingsDraft ??= settingsOf(e);
-  const intro = newSetup === e.id ? `<p class="muted" style="margin:0">Étape 1 sur 3</p><h2 style="margin-top:2px">Paramètres de « ${esc(e.name)} »</h2>
-    <p class="muted" style="margin-top:-4px">Choisissez comment se jouent les parties. Tout reste modifiable plus tard (⚙ à côté du nom de l'événement).</p>` : '';
+  const intro = '';
   const seg = (key, options) => `<div class="seg">${options.map(([v, label]) =>
     `<button type="button" class="${s[key] === v ? 'on' : ''}" onclick="settingsDraft.${key}=${JSON.stringify(v).replace(/"/g, "'")};${key === 'endType' ? `settingsDraft.endValue='${v === 'rounds' ? 8 : 1000}';` : ''}render()">${label}</button>`).join('')}</div>`;
   const locked = isClosed(e);
@@ -1176,19 +1182,35 @@ function settingsPanel(e) {
     <div class="field"><span>Couleurs</span><div class="row" style="justify-content:flex-start;gap:10px">${Object.entries(THEMES).map(([k, c]) =>
       `<button type="button" class="swatch ${s.theme === k ? 'on' : ''}" style="background:${c}" aria-label="${k}" title="${k}"
         onclick="settingsDraft.theme='${k}';render()"></button>`).join('')}</div></div>
-    <div class="row"><button class="btn" onclick="saveSettings('${e.id}')">${newSetup === e.id ? 'Enregistrer et continuer' : 'Enregistrer'}</button>
-    ${newSetup === e.id ? '' : `<button class="link fit" onclick="toggleSettings('${e.id}')">Fermer</button>`}</div></div>`;
+    <button class="btn" onclick="saveSettings('${e.id}')">Enregistrer les paramètres</button></div>`;
 }
 function saveSettings(id) {
   const s = settingsDraft;
   const e = state.events.find(x => x.id === id);
   // Événement clos : on n'envoie que les couleurs
   const body = isClosed(e) ? { theme:s.theme } : { ...s, endValue:Number(s.endValue) };
-  act(async () => {
+  return act(async () => {
     await api('PATCH', 'events/' + id, { settings:body });
-    settingsFor = null;
-    if (newSetup === id) tab = 'joueurs';   // parcours de création : étape 2, les joueurs
+    settingsDraft = null;
   }, 'Paramètres enregistrés');
+}
+// « Commencer » : enregistre d'abord les paramètres modifiés mais pas encore enregistrés
+async function startEvent(id) {
+  const e = state.events.find(x => x.id === id);
+  if (!isClosed(e) && settingsDirty(e) && !(await saveSettings(id))) return;
+  openEvent(id);
+}
+
+// Préparation d'un événement : 1. paramètres, 2. joueurs (et équipes), 3. commencer
+function viewPrepare(ev) {
+  const team = isTeamEvent(ev);
+  return closedBanner(ev)
+    + `<div class="card"><h2>1. Paramètres</h2>${settingsPanel(ev)}</div>`
+    + `<h2 class="section">2. ${team ? 'Équipes et joueurs' : 'Joueurs'}</h2>`
+    + (team && !isClosed(ev) ? '<p class="muted" style="margin:-4px 2px 8px">Un nom d\'équipe suffit : inscrire les joueurs est facultatif.</p>' : '')
+    + viewPlayers(ev)
+    + `<button class="btn" style="width:100%;margin-top:4px" onclick="startEvent('${ev.id}')">
+      ${isClosed(ev) ? 'Voir l\'événement →' : '3. Commencer les parties →'}</button>`;
 }
 
 function addEvent(e) {
@@ -1198,19 +1220,8 @@ function addEvent(e) {
   const mode = document.getElementById('emode').value;
   act(async () => {
     const { created } = await api('POST', 'events', { name:v, mode });
-    pickEvent(created);
-    // On arrive sur les paramètres du nouvel événement
-    tab = 'evenements';
-    [settingsFor, settingsDraft, newSetup] = [created, null, created];
-  }).then(() => document.querySelector('.settings')?.scrollIntoView({ block:'start' }));
-}
-function openEvent(id) { tab = 'partie'; pickEvent(id); window.scrollTo(0, 0); }
-// Paramètres de l'événement depuis n'importe quel onglet (bouton ⚙)
-function openSettings(id) {
-  if (sheetView) { history.replaceState(null, '', location.pathname + location.search); [sheetView, sheetFromApp] = [null, false]; keepAwake(); }
-  [tab, playerView, settingsFor, settingsDraft, newSetup] = ['evenements', null, id, null, null];
-  render();
-  document.querySelector('.settings')?.scrollIntoView({ block:'start' });
+    openPrepare(created);   // préparation : paramètres, puis joueurs, puis parties
+  }, 'Événement créé : réglez ses paramètres et ses joueurs');
 }
 function renameEvent(id) {
   const ev = state.events.find(e => e.id === id);
@@ -1229,15 +1240,13 @@ document.querySelector('nav').addEventListener('click', e => {
   if (!e.target.dataset.tab) return;
   tab = e.target.dataset.tab;
   playerView = null;
-  newSetup = null;   // naviguer par les onglets sort du parcours de création
   hideToast();
   if (sheetView) { history.replaceState(null, '', location.pathname + location.search); sheetView = null; sheetFromApp = false; keepAwake(); }
   render();
 });
 window.addEventListener('hashchange', onRoute);
 document.addEventListener('visibilitychange', keepAwake);
-sheetView = sheetFromHash();
-render();
+render();   // « Chargement… » ou accueil ; l'écran de l'adresse s'affiche au premier chargement des données
 refresh(true);
 setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
