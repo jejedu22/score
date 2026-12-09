@@ -8,8 +8,8 @@ const { openDb, createApp } = require('../server');
 
 // Chaque test démarre un serveur neuf sur une base en mémoire (ou celle fournie)
 let server;
-async function start(db = openDb(':memory:')) {
-  server = createApp(db);
+async function start(db = openDb(':memory:'), options = {}) {
+  server = createApp(db, options);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, url, body, headers = { 'Content-Type': 'application/json' }) => {
@@ -470,6 +470,77 @@ test('équipes sans joueurs : un nom suffit, matchs et tournoi', async () => {
   // Tournoi : 5 équipes, 1 poule, finale
   ({ data } = await api.call('POST', `/api/events/${eventId}/tournament`, { groups: 1, koSize: 2 }));
   assert.equal(data.games.filter(x => x.stage === 'group').length, 10);
+});
+
+test('code organisateur : gestion protégée, saisie des scores ouverte, essais limités', async () => {
+  const { call } = await start(openDb(':memory:'), { adminPin: '4321' });
+  const json = { 'Content-Type': 'application/json' };
+  const admin = { ...json, 'X-Admin-Pin': '4321' };
+  assert.equal((await call('GET', '/api/state')).data.protected, true);
+  // Sans code : création refusée ; avec : acceptée
+  assert.equal((await call('POST', '/api/events', { name: 'Soirée' })).status, 401);
+  const eventId = (await call('POST', '/api/events', { name: 'Soirée' }, admin)).data.created;
+  const enrol = name => call('POST', `/api/events/${eventId}/players`, { name }, admin);
+  assert.equal((await call('POST', `/api/events/${eventId}/players`, { name: 'Alice' })).status, 401);
+  for (const n of ['Alice', 'Bob', 'Chloé', 'David']) await enrol(n);
+  const ids = (await call('GET', '/api/state')).data.players.map(p => p.id);
+  // Joueurs : lancer une partie, saisir donnes et score, annuler une partie en cours : ouvert
+  const g = (await call('POST', '/api/games', { eventId, a: ids.slice(0, 2), b: ids.slice(2) })).data.games[0];
+  assert.equal((await call('DELETE', `/api/games/${g.id}`)).status, 200);
+  const g2 = (await call('POST', '/api/games', { eventId, a: ids.slice(0, 2), b: ids.slice(2) })).data.games[0];
+  assert.equal((await call('PATCH', `/api/games/${g2.id}`, { sa: 100, sb: 50 })).status, 200);
+  // Résultat enregistré : correction et suppression réservées
+  assert.equal((await call('PUT', `/api/games/${g2.id}/score`, { sa: 90, sb: 50, from: [100, 50] })).status, 401);
+  assert.equal((await call('DELETE', `/api/games/${g2.id}`)).status, 401);
+  assert.equal((await call('PUT', `/api/games/${g2.id}/score`, { sa: 90, sb: 50, from: [100, 50] }, admin)).status, 200);
+  assert.equal((await call('PATCH', `/api/events/${eventId}`, { closed: true })).status, 401);
+  // Vérification du code, puis blocage après 5 essais ratés (même avec le bon code ensuite)
+  assert.equal((await call('POST', '/api/admin/check', {}, admin)).status, 200);
+  for (let i = 0; i < 5; i++) assert.equal((await call('POST', '/api/admin/check', {}, { ...json, 'X-Admin-Pin': '0000' })).status, 401);
+  assert.equal((await call('POST', '/api/admin/check', {}, admin)).status, 429);
+  // Un code périmé n'empêche pas la saisie des scores
+  const g3 = (await call('POST', '/api/games', { eventId, a: ids.slice(0, 2), b: ids.slice(2) }, { ...json, 'X-Admin-Pin': '0000' }));
+  assert.equal(g3.status, 200);
+});
+
+test('sans code organisateur : tout est ouvert', async () => {
+  const { call } = await start();
+  assert.equal((await call('GET', '/api/state')).data.protected, false);
+  assert.equal((await call('POST', '/api/events', { name: 'Soirée' })).status, 200);
+  assert.equal((await call('POST', '/api/admin/check', {})).status, 200);
+});
+
+test('état par écran : accueil, événement, partie ; 304 si rien n\'a changé', async () => {
+  const api = await start();
+  const [a, b, c, d] = await fourPlayers(api);
+  const e1 = await api.addEvent('Soirée 1');
+  const e2 = await api.addEvent('Soirée 2');
+  const g1 = (await api.call('POST', '/api/games', { eventId: e1, a: [a, b], b: [c, d], sa: 100, sb: 50 })).data.games[0];
+  const g2 = (await api.call('POST', '/api/games', { eventId: e2, a: [a, c], b: [b, d] })).data.games.find(g => g.eventId === e2);
+  await api.call('POST', `/api/games/${g2.id}/deals`, { idx: 0, taker: 'a', contract: 100, points: 107 });
+  // Accueil : événements avec leurs compteurs, sans parties
+  let { data } = await api.call('GET', '/api/state?scope=home');
+  assert.deepEqual(data.events.map(e => [e.name, e.played, e.todo]), [['Soirée 1', 1, 0], ['Soirée 2', 0, 1]]);
+  assert.deepEqual([data.games.length, data.players.length], [0, 0]);
+  // Un événement : seulement ses parties, donnes et inscriptions
+  ({ data } = await api.call('GET', `/api/state?event=${e2}`));
+  assert.deepEqual(data.games.map(g => g.id), [g2.id]);
+  assert.equal(data.deals.length, 1);
+  assert.ok(data.roster.every(r => r.eventId === e2));
+  assert.ok(data.players.every(p => p.used));
+  // Une partie : l'état de son événement
+  ({ data } = await api.call('GET', `/api/state?game=${g1.id}`));
+  assert.deepEqual(data.games.map(g => g.id), [g1.id]);
+  // ETag : 304 tant que rien ne change, puis nouvelle version après une écriture
+  const url = `${api.base}/api/state?event=${e2}`;
+  const first = await fetch(url);
+  const etag = first.headers.get('etag');
+  assert.ok(etag);
+  assert.equal((await fetch(url, { headers: { 'If-None-Match': etag } })).status, 304);
+  await api.call('POST', `/api/games/${g2.id}/deals`, { idx: 1, taker: 'b', contract: 80, points: 90 });
+  const after = await fetch(url, { headers: { 'If-None-Match': etag } });
+  assert.equal(after.status, 200);
+  assert.notEqual(after.headers.get('etag'), etag);
 });
 
 test('suppression : joueur avec parties protégé', async () => {

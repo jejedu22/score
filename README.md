@@ -68,3 +68,21 @@ ainsi que les identifiants d'authentification basique (optionnelle). Il n'est pa
 ## Traefik
 L'application utilise des URLs relatives et fonctionne aussi sous un préfixe (`PathPrefix` + `StripPrefix`).
 Pas d'authentification intégrée : renseigner `BASIC_AUTH_USERS` dans `.env` et décommenter les deux lignes du middleware dans `docker-compose.yml`.
+
+**Code organisateur** : renseigner `ADMIN_PIN` dans `.env`. Il est alors exigé (une fois par appareil,
+5 essais ratés → blocage de 10 minutes) pour créer, préparer, clore, supprimer, gérer joueurs, équipes,
+tournoi et planification, et pour corriger ou supprimer un résultat. Lancer une partie et saisir les
+scores restent ouverts. Sans code, tout est ouvert.
+
+**Écran salle** (`#salle/<id>`) : grand format pour télévision ou vidéoprojecteur (classement, tables en
+cours, tour suivant, QR pour suivre sur son téléphone), défilement automatique, écran maintenu allumé.
+**Résultats** (`#resultats/<id>`) : page mise en forme pour l'impression → « Enregistrer en PDF ».
+**QR des tables** (`#qr/<id>`) : une carte par partie en cours, dont le QR ouvre la feuille de points.
+Les QR codes utilisent `public/vendor/qrcode.js` (qrcode-generator de Kazuhiko Arase, licence MIT).
+
+**Statistiques des donnes** (Classement, résultats, fiche joueur) : contrats pris et réussis, contrat
+moyen, capots, coinches gagnées, chutes infligées.
+
+Chaque écran ne charge que ses données (`/api/state?scope=home`, `?event=<id>`, `?game=<id>`), et le
+serveur répond `304` tant que rien n'a changé.
+

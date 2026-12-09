@@ -131,6 +131,34 @@
   .evactions { display:flex; flex-wrap:wrap; gap:0 6px; margin:4px 0 0 -6px; }
   .evactions button { font-size:14px; }
   .err { color:var(--danger); font-size:14px; min-height:18px; }
+  .tablewrap { overflow-x:auto; }
+  .tablewrap table { font-size:14px; }
+  .tablewrap td, .tablewrap th { white-space:nowrap; padding:6px 5px; }
+  .qr svg { display:block; width:100%; max-width:240px; height:auto; margin:0 auto; border-radius:8px; }
+  .qr-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:12px; }
+  .qr-grid .card { text-align:center; margin:0; break-inside:avoid; }
+  .toolbar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
+  /* Écran salle : grand format pour télévision ou vidéoprojecteur */
+  body.salle main { max-width:none; padding:16px 2.5vw 40px; font-size:clamp(16px, 1.6vw, 30px); }
+  body.salle h1 { font-size:2.2em; margin:0 0 .4em; }
+  body.salle .card { padding:1em; }
+  body.salle .card h2 { font-size:1.3em; }
+  body.salle table td, body.salle table th { padding:.45em .4em; }
+  body.salle .tag { font-size:.75em; }
+  .salle-grid { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:2vw; align-items:start; }
+  @media (max-width:800px) { .salle-grid { grid-template-columns:1fr; } }
+  .salle-close { position:fixed; top:8px; right:12px; opacity:.35; font-size:22px; background:none; border:0; color:var(--ink); }
+  .salle-close:hover { opacity:1; }
+  .live-score { font-weight:700; font-size:1.25em; white-space:nowrap; }
+  /* Impression (PDF) : papier blanc, sans boutons */
+  @media print {
+    :root, :root[data-theme] { --bg:#fff; --card:#fff; --ink:#000; --muted:#555; --line:#ccc; }
+    body { background:#fff; }
+    header, nav, #toast, .no-print { display:none !important; }
+    main { max-width:none; padding:0; }
+    .card { break-inside:avoid; }
+    .print-title { font-size:22px; margin:0 0 4px; }
+  }
 </style>
 </head>
 <body>
@@ -144,6 +172,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="coinche.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script>
 let state = { events:[], players:[], games:[], rests:[], teams:[], deals:[], roster:[] };
 const EVENT_KEY = 'belote-evenement';
@@ -181,21 +210,56 @@ let fix = {};
 let planDraft = { players:null, rounds:'3', msg:'' };
 
 // URLs relatives : fonctionne derrière Traefik, même sous un préfixe (StripPrefix)
+// Code organisateur retenu sur l'appareil, envoyé au serveur de l'application avec chaque écriture
+const PIN_KEY = 'belote-code';
+let adminPin = (() => { try { return localStorage.getItem(PIN_KEY) || ''; } catch { return ''; } })();
+const isOrganizer = () => !state.protected || !!adminPin;
+function setPin(pin) {
+  adminPin = pin;
+  try { pin ? localStorage.setItem(PIN_KEY, pin) : localStorage.removeItem(PIN_KEY); } catch {}
+}
 async function api(method, url, body) {
-  const r = await fetch('api/' + url, {
-    method, headers: { 'Content-Type':'application/json' }, body: JSON.stringify(body ?? {}),
-  }).catch(() => { throw new Error('Hors ligne : modification impossible.'); });
+  const headers = { 'Content-Type':'application/json', ...(adminPin ? { 'X-Admin-Pin':adminPin } : {}) };
+  const r = await fetch('api/' + url, { method, headers, body: JSON.stringify(body ?? {}) })
+    .catch(() => { throw new Error('Hors ligne : modification impossible.'); });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && adminPin) setPin('');   // code changé sur le serveur : à ressaisir
   if (!r.ok) throw new Error(data.error || 'Erreur serveur');
   return data;
 }
+async function unlock(e) {
+  e.preventDefault();
+  const pin = e.target.querySelector('input').value.trim();
+  if (!pin) return;
+  setPin(pin);
+  const ok = await act(() => api('POST', 'admin/check'), 'Mode organisateur activé sur cet appareil');
+  if (!ok) setPin('');
+}
+function lock() { setPin(''); toast('Mode organisateur désactivé sur cet appareil'); render(); }
+const unlockForm = (text = 'Préparer et gérer les événements est réservé à l\'organisateur.') => `<div class="card">
+  <h2>🔒 Organisateur</h2><p class="muted">${text}</p>
+  <form class="row" onsubmit="unlock(event)"><input type="password" inputmode="numeric" autocomplete="current-password"
+    placeholder="Code organisateur" aria-label="Code organisateur"><button class="btn fit">Déverrouiller</button></form></div>`;
+// Chaque écran ne charge que ce qu'il affiche (accueil, un événement, une partie ; fiche joueur : tout),
+// et le serveur répond 304 tant que rien n'a changé
+let stateKey = null, stateEtag = null;
+function stateUrl() {
+  if (playerView) return 'api/state';
+  const r = parseHash();
+  if (r.kind === 'feuille') return 'api/state?game=' + r.id;
+  return r.kind === 'accueil' ? 'api/state?scope=home' : 'api/state?event=' + r.id;
+}
+const stateReady = () => stateKey === stateUrl();
 async function refresh(force) {
+  const url = stateUrl();
   try {
-    const r = await fetch('api/state');
+    const headers = url === stateKey && stateEtag ? { 'If-None-Match':stateEtag } : {};
+    const r = await fetch(url, { headers, cache:'no-store' });
+    if (r.status === 304) return setOnline(true);
     if (!r.ok) throw new Error();
     const next = await r.json();
-    const changed = JSON.stringify(next) !== JSON.stringify(state) || !loaded;
-    state = next;
+    const changed = url !== stateKey || JSON.stringify(next) !== JSON.stringify(state) || !loaded;
+    [state, stateKey, stateEtag] = [next, url, r.headers.get('ETag')];
     if (!loaded) { loaded = true; setOnline(true); return onRoute(); }   // premier chargement : écran de l'adresse
     const typing = ['INPUT', 'SELECT'].includes(document.activeElement?.tagName);
     if (changed && (force || !typing)) render();
@@ -351,16 +415,21 @@ const screenEvent = () => (screen === 'home' ? null : state.events.find(e => e.i
 function render() {
   const ev = screenEvent();
   applyTheme();
-  document.body.classList.toggle('sheet', !!sheetView);
+  // Feuille, écran salle, résultats et QR à imprimer : plein écran, sans titre ni onglets
+  document.body.classList.toggle('sheet', !!sheetView || ['salle', 'results', 'qr'].includes(screen));
+  document.body.classList.toggle('salle', screen === 'salle' && !sheetView);
   document.body.classList.toggle('event-screen', screen === 'event' && !!ev && !sheetView);
   renderHeader(ev);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const app = document.getElementById('app');
+  const loading = '<div class="card muted">Chargement…</div>';
+  if (!stateReady() && (screen !== 'home' || playerView)) { app.innerHTML = loading; return; }
   if (sheetView) { app.innerHTML = viewSheet(sheetView); return; }
   if (playerView && state.players.some(p => p.id === playerView)) { app.innerHTML = viewPlayer(playerView); return; }
   playerView = null;
-  if (screen !== 'home' && !ev) { app.innerHTML = loaded ? viewHome() : '<div class="card muted">Chargement…</div>'; return; }
-  app.innerHTML = screen === 'home' ? viewHome() : screen === 'prepare' ? viewPrepare(ev) : tab === 'classement' ? viewRanking() : viewGame();
+  if (screen !== 'home' && !ev) { app.innerHTML = loaded ? viewHome() : loading; return; }
+  app.innerHTML = { home:viewHome, prepare:() => viewPrepare(ev), salle:() => viewSalle(ev), results:() => viewResults(ev), qr:() => viewTableQr(ev) }[screen]?.()
+    ?? (tab === 'classement' ? viewRanking() : viewGame());
 }
 function renderHeader(ev) {
   const logo = '<img class="logo" src="icons/icon.svg" alt="" width="32" height="32">';
@@ -462,14 +531,17 @@ function viewRanking() {
   const history = [...games].reverse().map(g => fix[g.id] ? fixRow(g) : `<div class="game">
       <div>${g.stage ? `<span class="muted" style="font-size:13px">${tableLabel(g)}</span><br>` : ''}
       <span class="${g.sa > g.sb ? 'win' : ''}">${side(g, 'a')} <b>${g.sa}</b></span><br>
-      <span class="${g.sb > g.sa ? 'win' : ''}">${side(g, 'b')} <b>${g.sb}</b></span></div>
-      ${gameDeals(g).length ? `<br><span class="muted" style="font-size:13px">${gameDeals(g).length} donnes</span>` : ''}
-      ${gameDeals(g).length ? `<button class="link" style="padding:0" onclick="openSheet('${g.id}')">Feuille de points</button>` : ''}
-      ${isClosed(ev) ? '' : `<div class="actions">
+      <span class="${g.sb > g.sa ? 'win' : ''}">${side(g, 'b')} <b>${g.sb}</b></span>
+      ${gameDeals(g).length ? `<br><span class="muted" style="font-size:13px">${gameDeals(g).length} donnes ·</span>
+        <button class="link" style="padding:0;font-size:13px" onclick="openSheet('${g.id}')">feuille de points</button>` : ''}</div>
+      ${isClosed(ev) || !isOrganizer() ? '' : `<div class="actions">
       <button class="link" onclick="startFix('${g.id}')">Corriger</button>
       ${g.stage ? '' : `<button class="ghost" onclick="delGame('${g.id}')">Supprimer</button>`}</div>`}</div>`).join('');
+  const deals = dealStatsTable(ev, eventGames(ev));   // donnes des parties terminées et en cours
   return closedBanner(ev) + live + main
-    + (games.length ? `<div class="card"><h2>Historique (${games.length})</h2>${history}</div>` : '');
+    + (deals ? `<div class="card"><details><summary>Statistiques des donnes</summary>${deals}</details></div>` : '')
+    + (games.length ? `<div class="card"><h2>Historique (${games.length})</h2>${history}</div>` : '')
+    + `<p style="text-align:center"><button class="link" onclick="location.hash='resultats/${ev.id}'">Résultats à imprimer (PDF)</button></p>`;
 }
 
 function select(field, label, atTable) {
@@ -517,7 +589,7 @@ function viewGame() {
     <p class="muted">${scoreHelp()}</p>
     <div class="err">${esc(draft.err)}</div>
     <button class="btn" onclick="addGame()">Enregistrer</button></div>`;
-  return header + viewUpcoming(ev, round) + viewPlanner(ev) + form;
+  return header + viewUpcoming(ev, round) + (isOrganizer() ? viewPlanner(ev) : '') + form;
 }
 
 // Cartes de saisie des matchs en cours (les matchs du tournoi ne s'annulent pas un par un)
@@ -594,7 +666,7 @@ function dealForm(g, ev) {
 // --- Feuille de points : un écran par partie, à l'adresse #feuille/<id> (lien partageable) ---
 let sheetView = null, sheetFromApp = false, loaded = false, wakeLock = null;
 function parseHash() {
-  const m = location.hash.match(/^#(evenement|preparer|feuille)\/([0-9a-f]{10})$/);
+  const m = location.hash.match(/^#(evenement|preparer|feuille|salle|resultats|qr)\/([0-9a-f]{10})$/);
   return m ? { kind:m[1], id:m[2] } : { kind:'accueil' };
 }
 function openSheet(id) { sheetFromApp = true; location.hash = 'feuille/' + id; }
@@ -615,21 +687,143 @@ function onRoute() {
   if (!sheetView) sheetFromApp = false;
   const id = sheetView ? state.games.find(g => g.id === sheetView)?.eventId : r.id;
   if (id && id !== eventId) selectEvent(id);
-  screen = r.kind === 'preparer' ? 'prepare' : r.kind === 'accueil' ? 'home' : 'event';
+  screen = { preparer:'prepare', accueil:'home', salle:'salle', resultats:'results', qr:'qr' }[r.kind] ?? 'event';
   playerView = null;
   keepAwake();
   render();
   window.scrollTo(0, 0);
+  if (!stateReady()) refresh(true);
 }
 // Écran toujours allumé pendant qu'une feuille est ouverte (si le navigateur le permet)
 async function keepAwake() {
   try {
-    if (sheetView && !document.hidden && !wakeLock && navigator.wakeLock) {
+    const wanted = (sheetView || screen === 'salle') && !document.hidden;
+    if (wanted && !wakeLock && navigator.wakeLock) {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
-    } else if (!sheetView && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } else if (!wanted && wakeLock) { await wakeLock.release(); wakeLock = null; }
   } catch { wakeLock = null; }
 }
+// QR code (bibliothèque qrcode-generator, MIT, copiée dans public/vendor) pour une adresse de l'application
+const appUrl = hash => location.href.split('#')[0] + '#' + hash;
+function qrSvg(text) {
+  if (typeof qrcode !== 'function') return '';
+  const q = qrcode(0, 'M');
+  q.addData(text);
+  q.make();
+  return q.createSvgTag({ cellSize:4, margin:16, scalable:true, alt:'QR code' });
+}
+let sheetQr = false;   // QR de la feuille affiché
+
+// Statistiques des donnes par joueur (ou par équipe) : contrats pris et réussis, contrat moyen (hors capot),
+// capots, coinches gagnées (preneur qui réussit, ou défense qui fait chuter) et chutes infligées en défense
+function dealStats(games, sideOf) {
+  const s = {};
+  const row = id => (s[id] ??= { id, taken:0, made:0, sum:0, n:0, capots:0, capotsMade:0, coinches:0, coinchesWon:0, sets:0 });
+  for (const g of games) for (const d of gameDeals(g)) for (const k of ['a', 'b']) for (const id of sideOf(g, k)) {
+    const r = row(id), taker = d.taker === k;
+    if (taker) {
+      r.taken++;
+      if (d.made) r.made++;
+      if (d.contract === Coinche.CAPOT) { r.capots++; if (d.made) r.capotsMade++; } else { r.sum += d.contract; r.n++; }
+    } else if (!d.made) r.sets++;
+    if (d.coinche > 1) { r.coinches++; if (taker === d.made) r.coinchesWon++; }
+  }
+  return s;
+}
+const playerSides = (g, k) => (k === 'a' ? g.a : g.b).filter(Boolean);
+const teamSides = (g, k) => [k === 'a' ? g.teamA : g.teamB].filter(Boolean);
+const pct = (x, n) => (n ? `${Math.round(100 * x / n)} %` : '–');
+function dealStatsTable(ev, games) {
+  const team = isTeamEvent(ev);
+  const stats = dealStats(games, team ? teamSides : playerSides);
+  const rows = Object.values(stats).map(r => ({ ...r, name:team ? teamOf(r.id)?.name ?? '?' : name(r.id) }))
+    .sort((x, y) => y.taken - x.taken || byName(x, y));
+  if (!rows.length) return '';
+  return `<div class="tablewrap"><table><tr><th>${team ? 'Équipe' : 'Joueur'}</th><th>Pris</th><th>Réussis</th><th>Contrat moy.</th>
+    <th>Capots</th><th>Coinches</th><th>Chutes inf.</th></tr>${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${r.taken}</td>
+    <td>${r.made} <span class="muted">(${pct(r.made, r.taken)})</span></td><td>${r.n ? Math.round(r.sum / r.n) : '–'}</td>
+    <td>${r.capots ? `${r.capotsMade}/${r.capots}` : '–'}</td><td>${r.coinches ? `${r.coinchesWon}/${r.coinches}` : '–'}</td>
+    <td>${r.sets}</td></tr>`).join('')}</table></div>
+    <p class="muted" style="margin-bottom:0">Réussis : contrats faits sur contrats pris. Capots : réussis/annoncés.
+    Coinches : gagnées/disputées (en prenant ou en défense). Chutes inf. : contrats adverses mis dedans.</p>`;
+}
+
+// Classement sans boutons (écran salle, impression)
+function plainRanking(ev, games) {
+  const team = isTeamEvent(ev);
+  const st = team ? teamStats(ev, games).filter(t => t.games).sort((x, y) => y.wins - x.wins || y.pts - x.pts || byName(x, y)) : stats(games);
+  if (!st.length) return '<p class="muted">Aucune partie terminée pour l\'instant.</p>';
+  return `<table><tr><th>#</th><th>${team ? 'Équipe' : 'Joueur'}</th><th>Parties</th><th>Vict.</th><th>Points</th></tr>
+    ${withRanks(st).map(p => `<tr><td class="rank">${p.rank}</td><td>${esc(p.name)}</td><td>${p.games}</td>
+      <td class="${p.rank === 1 ? 'win' : ''}"><b>${p.wins}</b></td><td>${p.pts}</td></tr>`).join('')}</table>`;
+}
+
+// Écran salle (#salle/<id>) : classement, tables en cours, tour suivant, QR pour suivre sur son téléphone
+function viewSalle(ev) {
+  const games = finishedGames(ev), pending = pendingGames(ev), round = currentRound(ev);
+  const next = eventGames(ev).filter(g => isPending(g) && g.round !== null && g.round === (round ?? 0) + 1);
+  const live = pending.map(g => {
+    const deals = gameDeals(g), [a, b] = dealTotals(deals);
+    return `<div class="game"><div>${side(g, 'a')}<br>${side(g, 'b')}</div>
+      ${deals.length ? `<div class="live-score">${a}<br>${b}</div>` : ''}<span class="tag">${tableLabel(g)}</span></div>`;
+  }).join('');
+  const champion = ev.groups ? bracketCard(ev) : '';
+  return `<button class="salle-close no-print" onclick="goHome()" aria-label="Fermer l'écran salle" title="Fermer">✕</button>
+    <h1>${esc(ev.name)}</h1>
+    <div class="salle-grid"><div>${champion}${ev.groups && !eventGames(ev).some(g => g.stage === 'ko') ? groupCards(ev) : ''}
+      <div class="card"><h2>${ev.groups ? 'Bilan des équipes' : 'Classement'}</h2>${plainRanking(ev, games)}</div></div>
+    <div>${pending.length ? `<div class="card"><h2>En cours</h2>${live}</div>` : ''}
+      ${next.length ? `<div class="card"><h2>Tour suivant</h2>${next.map(g => `<div class="game"><span>${side(g, 'a')}
+        <span class="muted">contre</span> ${side(g, 'b')}</span><span class="tag">${tableLabel(g)}</span></div>`).join('')}</div>` : ''}
+      <div class="card qr" style="text-align:center"><h2>Suivre sur votre téléphone</h2>${qrSvg(appUrl('evenement/' + ev.id))}</div></div></div>`;
+}
+// Défilement lent de l'écran salle quand le contenu dépasse (pause en haut et en bas)
+let sallePause = 0;
+setInterval(() => {
+  if (screen !== 'salle' || sheetView) return;
+  const max = document.documentElement.scrollHeight - innerHeight;
+  if (max <= 4) return;
+  if (sallePause > 0) return void sallePause--;
+  if (scrollY >= max - 1) { sallePause = 60; setTimeout(() => window.scrollTo({ top:0, behavior:'smooth' }), 2500); }
+  else window.scrollBy(0, 1);
+}, 50);
+
+// Résultats imprimables (#resultats/<id>) : « Imprimer » → « Enregistrer en PDF »
+function viewResults(ev) {
+  const games = finishedGames(ev);
+  const kind = ev.groups ? 'Tournoi par équipes' : isTeamEvent(ev) ? 'Équipes fixes' : 'Individuel';
+  const status = isClosed(ev) ? `clos le ${fmtDate(ev.closedAt)}` : 'en cours';
+  const history = games.map((g, i) => `<tr><td>${i + 1}</td><td style="text-align:left">${g.stage || g.round ? tableLabel(g) : ''}</td>
+    <td style="text-align:left">${side(g, 'a')}</td><td><b>${g.sa}</b> – <b>${g.sb}</b></td><td style="text-align:left">${side(g, 'b')}</td></tr>`).join('');
+  const deals = dealStatsTable(ev, eventGames(ev));
+  return `<div class="toolbar no-print"><button class="link" style="padding:0" onclick="history.length > 1 ? history.back() : goHome()">← Retour</button>
+      <button class="btn" onclick="window.print()">Imprimer / Enregistrer en PDF</button></div>
+    <h1 class="print-title">${esc(ev.name)}</h1>
+    <p class="muted" style="margin-top:0">${kind} · ${fmtDate(ev.createdAt)} · ${status} · ${games.length} partie${games.length > 1 ? 's' : ''} jouée${games.length > 1 ? 's' : ''}
+      ${ev.entry === 'deals' ? ` · ${ev.count === 'points' ? 'enchère + points faits' : 'enchère seule'}` : ''} · imprimé le ${fmtDate(Date.now())}</p>
+    ${ev.groups ? bracketCard(ev) + groupCards(ev) : ''}
+    <div class="card"><h2>${ev.groups ? 'Bilan des équipes' : 'Classement'}</h2>${plainRanking(ev, games)}</div>
+    ${deals ? `<div class="card"><h2>Statistiques des donnes</h2>${deals}</div>` : ''}
+    ${history ? `<div class="card"><h2>Parties (${games.length})</h2><div class="tablewrap"><table><tr><th>#</th><th style="text-align:left">Table</th>
+      <th style="text-align:left">Équipe A</th><th>Score</th><th style="text-align:left">Équipe B</th></tr>${history}</table></div></div>` : ''}`;
+}
+
+// QR des tables à imprimer (#qr/<id>) : chaque partie en cours ouvre directement sa feuille de points
+function viewTableQr(ev) {
+  const pending = pendingGames(ev);
+  const cards = pending.map(g => `<div class="card qr"><h2>${tableLabel(g)}</h2><p style="margin:0 0 8px">${side(g, 'a')}
+    <span class="muted">contre</span> ${side(g, 'b')}</p>${qrSvg(appUrl('feuille/' + g.id))}
+    <p class="muted" style="margin-bottom:0">Feuille de points de la table</p></div>`).join('');
+  return `<div class="toolbar no-print"><button class="link" style="padding:0" onclick="history.length > 1 ? history.back() : goHome()">← Retour</button>
+      <button class="btn" onclick="window.print()">Imprimer</button></div>
+    <h1 class="print-title">${esc(ev.name)} · QR des tables</h1>
+    <p class="muted no-print">Une carte par partie en cours, à poser sur sa table : le QR ouvre sa feuille de points. Imprimez à nouveau à chaque tour.</p>
+    <div class="qr-grid">${cards || '<div class="card muted">Aucune partie en cours : lancez les parties pour obtenir leurs QR codes.</div>'}
+      <div class="card qr"><h2>Suivre l'événement</h2>${qrSvg(appUrl('evenement/' + ev.id))}
+      <p class="muted" style="margin-bottom:0">Classement et parties en direct</p></div></div>`;
+}
+
 function shareSheet(id) {
   const url = location.href.split('#')[0] + '#feuille/' + id;
   if (navigator.share) return navigator.share({ title:'Feuille de points', url }).catch(() => {});
@@ -667,14 +861,17 @@ function viewSheet(id) {
         <p class="muted">Si vous ne tenez pas la feuille donne par donne.${deals.length ? ' Les donnes déjà saisies restent visibles pour mémoire ; le score final les remplace.' : ''}</p>
         ${totalScoreForm(g)}</details></div>`
     : `<div class="card">${totalScoreForm(g)}</div>`;
-  if (finished && open && deals.length) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
+  if (finished && open && deals.length && isOrganizer()) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
   return back + `<div class="card ${finished ? 'champion' : ''}">
       <p class="muted" style="margin:0 0 4px">${esc(ev.name)} · ${tableLabel(g)}</p>
       <div class="totals-live"><div>${side(g, 'a')}<b>${sa}</b></div><span class="muted">${status}</span><div>${side(g, 'b')}<b>${sb}</b></div></div>
       ${rulesNote(ev).replace('<p class="muted">', '<p class="muted" style="margin:0">')}
       ${isClosed(ev) ? '<p class="muted" style="margin:6px 0 0">🔒 Événement clos : consultation seule.</p>' : ''}
     </div>` + action + table
-    + `<p><button class="link" style="padding:0" onclick="shareSheet('${g.id}')">Partager le lien de cette feuille</button></p>`;
+    + `<p><button class="link" style="padding:0" onclick="shareSheet('${g.id}')">Partager le lien de cette feuille</button> ·
+      <button class="link" style="padding:0" onclick="sheetQr=!sheetQr;render()">${sheetQr ? 'masquer le QR code' : 'QR code'}</button></p>`
+    + (sheetQr ? `<div class="card qr" style="text-align:center">${qrSvg(appUrl('feuille/' + g.id))}
+      <p class="muted" style="margin-bottom:0">À scanner pour ouvrir cette feuille sur un autre téléphone</p></div>` : '');
 }
 
 function draftDeal(d) {
@@ -776,8 +973,10 @@ function tourCheck(n, groups, koSize) {
 }
 
 function viewTournament(ev) {
-  const reset = `<button class="ghost" style="padding-left:0" onclick="resetTournament()">Réinitialiser le tournoi</button>`;
+  const organizer = isOrganizer();
+  const reset = organizer ? `<button class="ghost" style="padding-left:0" onclick="resetTournament()">Réinitialiser le tournoi</button>` : '';
   if (!ev.groups) {
+    if (!organizer) return '';
     const n = eventTeams(ev).length;
     const groups = Number(tourDraft.groups), koSize = Number(tourDraft.koSize);
     const err = tourCheck(n, groups, koSize);
@@ -792,8 +991,8 @@ function viewTournament(ev) {
     }
     const pending = eventGames(ev).some(isPending);
     const opts = [2, 4, 8, 16, 32].map(k => `<option value="${k}" ${koSize === k ? 'selected' : ''}>À partir des ${KO_NAMES[k].toLowerCase()}${k > 2 ? 's' : ''} (${k} équipes)</option>`).join('');
-    return `<div class="card"><details ${tourDraft.open ? 'open' : ''} ontoggle="tourDraft.open=this.open">
-      <summary>Tournoi : poules puis phase finale</summary>
+    return `<div class="card"><details ${tourDraft.open ? 'open' : ''}>
+      <summary onclick="tourDraft.open=!this.parentElement.open">Tournoi : poules puis phase finale</summary>
       <p class="muted">Les poules sont tirées au sort ; chaque équipe rencontre toutes les autres équipes de sa poule.
       Les meilleures de chaque poule passent en phase finale, croisées avec les autres poules. Pas d'égalité en phase finale.</p>
       <div class="row"><label class="fit" for="tgroups">Nombre de poules</label>
@@ -813,15 +1012,15 @@ function viewTournament(ev) {
   if (final) {
     const champ = teamOf(final.sa > final.sb ? final.teamA : final.teamB);
     return `<div class="card champion">🏆 Vainqueur : <b>${esc(champ.name)}</b> ${teamPlayers(champ, x => `<span class="muted">(${x})</span>`)}
-      <p style="margin-bottom:0"><button class="btn" onclick="closeEvent('${ev.id}')">Clore l'événement</button></p></div>`;
+      ${organizer ? `<p style="margin-bottom:0"><button class="btn" onclick="closeEvent('${ev.id}')">Clore l'événement</button></p>` : ''}</div>`;
   }
   if (!ko.length && !groupLeft) {
     const perGroup = ev.koSize / ev.groups;
     const qualified = Array.from({ length: ev.groups }, (_, g) =>
       `<b>${groupName(g)}</b> : ${groupStandings(ev, g).slice(0, perGroup).map(t => esc(t.name)).join(', ')}`).join('<br>');
     return `<div class="card"><h2>Poules terminées</h2><p>${qualified}</p>
-      <button class="btn" onclick="launchFinal()">Lancer la phase finale (${KO_NAMES[ev.koSize].toLowerCase()}${ev.koSize > 2 ? 's' : ''})</button>
-      <p style="margin-bottom:0">${reset}</p></div>`;
+      ${organizer ? `<button class="btn" onclick="launchFinal()">Lancer la phase finale (${KO_NAMES[ev.koSize].toLowerCase()}${ev.koSize > 2 ? 's' : ''})</button>
+      <p style="margin-bottom:0">${reset}</p>` : '<p class="muted" style="margin-bottom:0">L\'organisateur va lancer la phase finale.</p>'}</div>`;
   }
   const status = ko.length ? `Phase finale en cours : ${KO_NAMES[Math.min(...ko.filter(isPending).map(g => g.ko))]?.toLowerCase() ?? ''}.`
     : `Phase de poules : ${group.length - groupLeft} partie${group.length - groupLeft > 1 ? 's' : ''} jouée${group.length - groupLeft > 1 ? 's' : ''} sur ${group.length}.`;
@@ -898,8 +1097,8 @@ function viewPlanner(ev) {
     : `${n} joueurs : ${Math.floor(n / 4)} table${n >= 8 ? 's' : ''} par tour${n % 4 ? `, ${n % 4} au repos à tour de rôle` : ''}.`;
   const boxes = rosterPlayers(ev).map(p => `<label><input type="checkbox" ${chosen.includes(p.id) ? 'checked' : ''}
     onchange="togglePlanPlayer('${p.id}', this.checked)">${esc(p.name)}</label>`).join('');
-  return `<div class="card"><details ${planDraft.open ? 'open' : ''} ontoggle="planDraft.open=this.open">
-    <summary>Planifier des tours</summary>
+  return `<div class="card"><details ${planDraft.open ? 'open' : ''}>
+    <summary onclick="planDraft.open=!this.parentElement.open">Planifier des tours</summary>
     <p class="muted">Les tables de chaque tour sont tirées automatiquement : personne ne rejoue avec un même partenaire
     tant que c'est possible (parties déjà jouées dans l'événement comprises), et les adversaires varient au maximum.</p>
     <div class="row"><span class="fit">Joueurs présents</span>
@@ -1038,12 +1237,11 @@ function viewPlayers(ev) {
   const roster = rosterPlayers(ev);
   const inRoster = new Set(roster.map(p => p.id));
   const others = sortedPlayers().filter(p => !inRoster.has(p.id));
-  const used = id => state.games.some(g => [...g.a, ...g.b].includes(id)) || state.teams.some(t => t.players.includes(id));
   const list = roster.map(p => `<div class="game"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}</button>
     ${isClosed(ev) ? '' : `<button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div>`).join('');
   if (isClosed(ev)) return (isTeamEvent(ev) ? viewTeams(ev) : '') + `<div class="card"><h2>Joueurs (${roster.length})</h2>${list || '<span class="muted">Aucun joueur.</span>'}</div>`;
   const otherList = others.map(p => {
-    const orphan = !state.roster.some(r => r.playerId === p.id) && !used(p.id);
+    const orphan = !p.used;   // inscrit nulle part, sans partie ni équipe
     return `<div class="game"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"
       ${pickExisting.has(p.id) ? 'checked' : ''} onchange="pickExisting[this.checked ? 'add' : 'delete']('${p.id}');render()">${esc(p.name)}</label>
       ${orphan ? `<button class="ghost" onclick="delPlayer('${p.id}')">Supprimer</button>` : ''}</div>`;
@@ -1082,12 +1280,21 @@ function unenroll(id) { act(() => api('DELETE', `events/${currentEvent().id}/pla
 function delPlayer(id) {
   if (confirm(`Supprimer définitivement « ${name(id)} » ? (il n'est inscrit à aucun événement)`)) act(() => api('DELETE', 'players/' + id), 'Joueur supprimé');
 }
-function showPlayer(id) { playerView = id; render(); window.scrollTo(0, 0); }
+function showPlayer(id) { playerView = id; render(); window.scrollTo(0, 0); refresh(true); }   // fiche : tous les événements
+function closePlayer() { playerView = null; render(); refresh(true); }
 
 // Fiche joueur : bilan global puis ses parties, groupées par événement (le plus récent d'abord)
+// Résumé des donnes d'un joueur, tous événements confondus
+function dealLine(id) {
+  const r = dealStats(state.games, playerSides)[id];
+  if (!r) return '';
+  return `<p style="margin:10px 0 0"><b>Donnes</b> : ${r.taken} contrat${r.taken > 1 ? 's' : ''} pris, ${pct(r.made, r.taken)} réussis
+    ${r.n ? `· contrat moyen ${Math.round(r.sum / r.n)}` : ''}${r.capots ? ` · capots ${r.capotsMade}/${r.capots}` : ''}
+    ${r.coinches ? ` · coinches ${r.coinchesWon}/${r.coinches}` : ''} · ${r.sets} chute${r.sets > 1 ? 's' : ''} infligée${r.sets > 1 ? 's' : ''}</p>`;
+}
 function viewPlayer(id) {
   const me = state.players.find(p => p.id === id);
-  const back = `<button class="link" style="padding:0 0 12px" onclick="playerView=null;render()">← Retour</button>`;
+  const back = `<button class="link" style="padding:0 0 12px" onclick="closePlayer()">← Retour</button>`;
   const mine = g => g.a.includes(id) || g.b.includes(id);
   const total = { games:0, wins:0, pts:0 };
   const sections = eventsRecentFirst().map(ev => {
@@ -1119,6 +1326,7 @@ function viewPlayer(id) {
     <div><b>${total.wins}</b><span class="muted">victoires</span></div>
     <div><b>${rate} %</b><span class="muted">réussite</span></div>
     <div><b>${total.pts}</b><span class="muted">points</span></div></div>
+    ${dealLine(id)}
     <p class="muted" style="margin-bottom:0">Tous événements confondus, parties terminées.</p></div>`
     + (sections || `<div class="card muted">Aucune partie jouée pour l'instant.</div>`);
 }
@@ -1129,7 +1337,7 @@ const MODE_HELP = {
 };
 function viewHome() {
   const list = eventsRecentFirst().map(e => {
-    const n = finishedGames(e).length, todo = eventGames(e).length - n;
+    const n = e.played, todo = e.todo;
     const kind = e.groups ? 'Tournoi' : isTeamEvent(e) ? 'Équipes' : 'Individuel';
     const played = n ? `${n} partie${n > 1 ? 's' : ''} jouée${n > 1 ? 's' : ''}` : 'aucune partie jouée';
     // Toucher l'événement ouvre son écran de jeu ; la préparation et la gestion sont en dessous
@@ -1138,13 +1346,22 @@ function viewHome() {
         <b>${esc(e.name)}</b> <span class="badge">${kind}</span>${isClosed(e) ? ' <span class="badge">🔒 Clos</span>' : ''}<br>
         <span class="muted">${fmtDate(e.createdAt)} · ${played}${todo ? ` · ${todo} à jouer` : ''}</span></button>
       <div class="evactions">
+        <button class="link" onclick="location.hash='salle/${e.id}'">Écran salle</button>
+        <button class="link" onclick="location.hash='resultats/${e.id}'">Résultats (PDF)</button>
+        ${isOrganizer() ? `<button class="link" onclick="location.hash='qr/${e.id}'">QR des tables</button>
         <button class="link" onclick="openPrepare('${e.id}')">Préparer</button>
         <button class="link" onclick="renameEvent('${e.id}')">Renommer</button>
         ${isClosed(e) ? `<button class="link" onclick="reopenEvent('${e.id}')">Rouvrir</button>`
           : `<button class="link" onclick="closeEvent('${e.id}')">Clore</button>`}
-        <button class="ghost" onclick="delEvent('${e.id}')">Supprimer</button>
+        <button class="ghost" onclick="delEvent('${e.id}')">Supprimer</button>` : ''}
       </div></div>`;
   }).join('');
+  const organizer = !state.protected ? ''
+    : adminPin ? `<p class="muted" style="text-align:center">🔓 Mode organisateur sur cet appareil ·
+      <button class="link" style="padding:0" onclick="lock()">verrouiller</button></p>`
+    : unlockForm('Créer, préparer et gérer les événements est réservé à l\'organisateur. Consulter et saisir les scores reste ouvert.');
+  if (!isOrganizer()) return `<div class="card"><h2>Événements (${state.events.length})</h2>
+    ${list || '<span class="muted">Aucun événement pour l\'instant.</span>'}</div>` + organizer;
   return `<div class="card"><h2>Nouvel événement</h2>
     <form onsubmit="addEvent(event)"><input id="ename" placeholder="Ex. Tournoi de Noël" aria-label="Nom de l'événement" maxlength="40" autocomplete="off">
     <div class="row" style="margin-top:8px"><select id="emode" aria-label="Mode"
@@ -1154,7 +1371,8 @@ function viewHome() {
     <button class="btn fit">Créer</button></div></form>
     <p class="muted" id="emode-help" style="margin-bottom:0">${MODE_HELP.individual}</p></div>
     <div class="card"><h2>Événements (${state.events.length})</h2>${list || '<span class="muted">Aucun événement pour l\'instant : créez-en un ci-dessus.</span>'}
-    ${list ? '<p class="muted" style="margin-bottom:0">Touchez un événement pour jouer ; « Préparer » règle ses paramètres et ses joueurs.</p>' : ''}</div>`;
+    ${list ? '<p class="muted" style="margin-bottom:0">Touchez un événement pour jouer ; « Préparer » règle ses paramètres et ses joueurs.</p>' : ''}</div>`
+    + organizer;
 }
 // Paramètres de partie de l'événement en préparation (brouillon jusqu'à l'enregistrement)
 let settingsDraft = null;
@@ -1204,6 +1422,7 @@ async function startEvent(id) {
 
 // Préparation d'un événement : 1. paramètres, 2. joueurs (et équipes), 3. commencer
 function viewPrepare(ev) {
+  if (!isOrganizer()) return unlockForm();
   const team = isTeamEvent(ev);
   return closedBanner(ev)
     + `<div class="card"><h2>1. Paramètres</h2>${settingsPanel(ev)}</div>`
@@ -1231,7 +1450,7 @@ function renameEvent(id) {
 }
 function delEvent(id) {
   const ev = state.events.find(e => e.id === id);
-  const n = eventGames(ev).length;
+  const n = ev ? ev.played + ev.todo : 0;
   const what = n === 0 ? '' : n === 1 ? ' et sa partie' : ` et ses ${n} parties`;
   if (!ev || !confirm(`Supprimer « ${ev.name} »${what} ? Cette action est définitive.`)) return;
   act(() => api('DELETE', 'events/' + id), 'Événement supprimé');
