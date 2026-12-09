@@ -40,7 +40,7 @@ saisie en double est refusée.
 
 **Écrans** : l'accueil liste les événements ; « Préparer » règle les paramètres, puis les joueurs
 (et équipes) ; toucher un événement ouvre son écran de jeu (`#evenement/<id>`, lien partageable),
-avec seulement les onglets Parties et Classement.
+avec seulement les onglets Classement et Parties.
 
 Chaque partie a sa **feuille de points** sur un écran à part, à l'adresse `#feuille/<id>` : on peut
 l'ouvrir directement sur le téléphone de la table ou partager son lien. Elle affiche les totaux, le
