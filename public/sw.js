@@ -1,6 +1,6 @@
 // Service worker : coquille de l'application en cache, dernier état connu disponible hors ligne.
-const CACHE = 'belote-v2';
-const SHELL = ['./', 'coinche.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'belote-v3';
+const SHELL = ['./', 'coinche.js', 'vendor/qrcode.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -20,7 +20,8 @@ async function networkFirst(req) {
     if (res.ok) cache.put(req, res.clone());
     return res;
   } catch (err) {
-    const hit = await cache.match(req, { ignoreSearch: true });
+    // Pages : sans tenir compte de la query ; état de l'API : réponse de cet écran précisément
+    const hit = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
     if (hit) {
       // Signale à la page qu'elle affiche une copie locale
       const headers = new Headers(hit.headers);

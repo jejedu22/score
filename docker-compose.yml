@@ -5,6 +5,7 @@ services:
     environment:
       PORT: 3000
       DB_PATH: /data/belote.db
+      ADMIN_PIN: ${ADMIN_PIN:-}   # code organisateur (vide = gestion ouverte à tous)
     volumes:
       - score-data:/data
     networks: [traefik]

@@ -184,7 +184,7 @@ function match(routes, method, pathname) {
     if (pp.length !== ap.length) continue;
     const params = {};
     if (pp.every((seg, i) => seg.startsWith(':') ? (params[seg.slice(1)] = ap[i], true) : seg === ap[i]))
-      return { handler, params };
+      return { handler, params, key };
   }
 }
 
@@ -208,7 +208,25 @@ const json = (res, status, data) => {
   res.end(JSON.stringify(data));
 };
 
-function createApp(db) {
+// Code organisateur : comparaison en temps constant (empreintes de même longueur)
+const sameSecret = (a, b) => crypto.timingSafeEqual(
+  crypto.createHash('sha256').update(String(a)).digest(), crypto.createHash('sha256').update(String(b)).digest());
+const MAX_PIN_FAILURES = 5;
+const PIN_LOCK_MS = 10 * 60_000;
+
+/**
+ * options.adminPin : code organisateur. S'il est défini, la préparation et la gestion des événements
+ * (paramètres, joueurs, équipes, tournoi, clôture, suppressions, corrections) l'exigent ; saisir les
+ * scores reste ouvert aux joueurs. Sans code, tout est ouvert.
+ */
+function createApp(db, options = {}) {
+  const adminPin = options.adminPin || null;
+  // Essais ratés par adresse : au-delà de MAX_PIN_FAILURES, blocage temporaire
+  const failures = new Map();
+  // Version des données : change à chaque écriture ; sert d'ETag à GET /api/state (réponse 304 si inchangé)
+  const boot = Date.now().toString(36);
+  let version = 0;
+
   const transaction = fn => {
     db.exec('BEGIN');
     try { const r = fn(); db.exec('COMMIT'); return r; }
@@ -216,22 +234,35 @@ function createApp(db) {
   };
 
   // Les joueurs sont communs à tous les événements ; chaque partie appartient à un événement.
-  function getState() {
+  // État renvoyé aux terminaux. scope : undefined = tout ; 'home' = événements seuls (accueil) ;
+  // un id d'événement = ses parties, donnes, équipes et inscriptions (écrans de l'événement).
+  function getState(scope) {
     const events = db.prepare(`SELECT id, name, created_at AS createdAt, mode, closed_at AS closedAt,
       groups, ko_size AS koSize, entry, end_type AS endType, end_value AS endValue, count_mode AS count,
-      rounding, theme FROM events ORDER BY created_at, rowid`).all().map(e => ({ ...e, rounding: !!e.rounding }));
-    const players = db.prepare('SELECT id, name FROM players ORDER BY created_at, rowid').all();
-    const games = db.prepare('SELECT * FROM games ORDER BY created_at, rowid').all()
+      rounding, theme,
+      (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NOT NULL) AS played,
+      (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NULL) AS todo
+      FROM events e ORDER BY created_at, rowid`).all().map(e => ({ ...e, rounding: !!e.rounding }));
+    const base = { events, protected: !!adminPin };
+    if (scope === 'home') return { ...base, players: [], games: [], rests: [], teams: [], deals: [], roster: [] };
+    const only = scope ? ' WHERE event_id = ?' : '';
+    const args = scope ? [scope] : [];
+    // used : le joueur apparaît quelque part (sinon il peut être supprimé définitivement)
+    const players = db.prepare(`SELECT id, name, EXISTS (SELECT 1 FROM event_players WHERE player_id = p.id)
+      OR EXISTS (SELECT 1 FROM games WHERE p.id IN (a1, a2, b1, b2)) OR EXISTS (SELECT 1 FROM teams WHERE p.id IN (p1, p2)) AS used
+      FROM players p ORDER BY created_at, rowid`).all().map(p => ({ ...p, used: !!p.used }));
+    const games = db.prepare(`SELECT * FROM games${only} ORDER BY created_at, rowid`).all(...args)
       .map(g => ({ id: g.id, eventId: g.event_id, a: [g.a1, g.a2], b: [g.b1, g.b2], sa: g.sa, sb: g.sb,
         table: g.table_no, round: g.round, finishedAt: g.finished_at,
         teamA: g.team_a, teamB: g.team_b, stage: g.stage, grp: g.grp, ko: g.ko, slot: g.slot }));
-    const rests = db.prepare('SELECT event_id AS eventId, round, player_id AS playerId FROM rests ORDER BY round').all();
-    const teams = db.prepare(`SELECT id, event_id AS eventId, name, p1, p2, grp FROM teams ORDER BY created_at, rowid`).all()
+    const rests = db.prepare(`SELECT event_id AS eventId, round, player_id AS playerId FROM rests${only} ORDER BY round`).all(...args);
+    const teams = db.prepare(`SELECT id, event_id AS eventId, name, p1, p2, grp FROM teams${only} ORDER BY created_at, rowid`).all(...args)
       .map(({ p1, p2, ...t }) => ({ ...t, players: [p1, p2] }));
     const deals = db.prepare(`SELECT game_id AS gameId, idx, taker, contract, coinche, belote, points, made, pa, pb
-      FROM deals ORDER BY game_id, idx`).all().map(d => ({ ...d, made: !!d.made }));
-    const roster = db.prepare('SELECT event_id AS eventId, player_id AS playerId FROM event_players').all();
-    return { events, players, games, rests, teams, deals, roster };
+      FROM deals${scope ? ' WHERE game_id IN (SELECT id FROM games WHERE event_id = ?)' : ''} ORDER BY game_id, idx`).all(...args)
+      .map(d => ({ ...d, made: !!d.made }));
+    const roster = db.prepare(`SELECT event_id AS eventId, player_id AS playerId FROM event_players${only}`).all(...args);
+    return { ...base, players, games, rests, teams, deals, roster };
   }
 
   // Tour planifié en cours : le plus petit tour qui a encore des matchs sans score
@@ -315,7 +346,20 @@ function createApp(db) {
   };
 
   const routes = {
-    'GET /api/state': () => getState(),
+    // ?scope=home (accueil), ?event=<id> ou ?game=<id> (écrans d'un événement), rien = tout (fiche joueur)
+    'GET /api/state': ({ query }) => {
+      if (query.get('scope') === 'home') return getState('home');
+      const gameId = query.get('game');
+      const eventId = gameId ? db.prepare('SELECT event_id FROM games WHERE id = ?').get(gameId)?.event_id : query.get('event');
+      if (eventId && db.prepare('SELECT 1 FROM events WHERE id = ?').get(eventId)) return getState(eventId);
+      return gameId || query.get('event') ? getState('home') : getState();   // partie ou événement supprimé
+    },
+
+    // Vérifie le code organisateur (pour déverrouiller la gestion sur un appareil)
+    'POST /api/admin/check': ({ isAdmin }) => {
+      if (!isAdmin()) throw new HttpError(401, 'Code organisateur incorrect.');
+      return { ok: true };
+    },
 
     'POST /api/events': ({ body }) => {
       const id = uid();
@@ -697,11 +741,12 @@ function createApp(db) {
     },
 
     // Annule la dernière donne (erreur de saisie) ; si elle avait terminé la partie, la partie reprend
-    'DELETE /api/games/:id/deals/last': ({ params }) => {
+    'DELETE /api/games/:id/deals/last': ({ params, requireAdmin }) => {
       const g = gameOf(params.id);
       assertOpen(getEvent(g.event_id));
       const last = db.prepare('SELECT MAX(idx) AS i FROM deals WHERE game_id = ?').get(g.id).i;
       if (last === null) throw new HttpError(409, 'Aucune donne à annuler.');
+      if (g.sa !== null) requireAdmin();   // rouvrir une partie terminée
       if (g.sa !== null) assertResultEditable(g, null);
       transaction(() => {
         db.prepare('DELETE FROM deals WHERE game_id = ? AND idx = ?').run(g.id, last);
@@ -710,20 +755,44 @@ function createApp(db) {
       return getState();
     },
 
-    'DELETE /api/games/:id': ({ params }) => {
+    'DELETE /api/games/:id': ({ params, requireAdmin }) => {
       const g = db.prepare('SELECT * FROM games WHERE id = ?').get(params.id);
       if (!g) return getState();
       assertOpen(getEvent(g.event_id));
       if (g.stage) throw new HttpError(409, 'Les parties du tournoi ne se suppriment pas une par une : réinitialisez le tournoi si besoin.');
+      if (g.sa !== null) requireAdmin();   // annuler une partie en cours reste ouvert ; supprimer un résultat, non
       db.prepare('DELETE FROM games WHERE id = ?').run(g.id);
       return getState();
     },
   };
 
+  // Routes réservées à l'organisateur quand un code est défini (les autres : consultation et saisie des scores)
+  const ADMIN_ROUTES = new Set(['POST /api/events', 'PATCH /api/events/:id', 'DELETE /api/events/:id',
+    'POST /api/events/:id/plan', 'DELETE /api/events/:id/plan', 'POST /api/events/:id/teams', 'PATCH /api/teams/:id',
+    'DELETE /api/teams/:id', 'POST /api/events/:id/tournament', 'POST /api/events/:id/tournament/final',
+    'DELETE /api/events/:id/tournament', 'POST /api/events/:id/players', 'DELETE /api/events/:id/players/:player',
+    'POST /api/players', 'DELETE /api/players/:id', 'PUT /api/games/:id/score']);
+  for (const key of ADMIN_ROUTES) if (!routes[key]) throw new Error(`Route inconnue : ${key}`);
+
+  // Adresse du client (derrière Traefik : première adresse de X-Forwarded-For)
+  const clientIp = req => String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
+  function checkPin(req) {
+    if (!adminPin) return true;
+    const pin = req.headers['x-admin-pin'];
+    if (pin === undefined) return false;
+    const ip = clientIp(req), now = Date.now();
+    const f = failures.get(ip);
+    if (f && f.until > now) throw new HttpError(429, 'Trop d\'essais de code : réessayez dans quelques minutes.');
+    if (sameSecret(pin, adminPin)) { failures.delete(ip); return true; }
+    const count = (f && f.until <= now && f.count >= MAX_PIN_FAILURES ? 0 : f?.count ?? 0) + 1;
+    failures.set(ip, { count, until: count >= MAX_PIN_FAILURES ? now + PIN_LOCK_MS : 0 });
+    return false;
+  }
+
   return http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
-    const { pathname } = new URL(req.url, 'http://x');
+    const { pathname, searchParams } = new URL(req.url, 'http://x');
     if (pathname === '/healthz') return json(res, 200, { ok: true });
     if (!pathname.startsWith('/api/')) return serveStatic(req, pathname, res);
 
@@ -742,7 +811,20 @@ function createApp(db) {
       let body = {};
       if (raw) { try { body = JSON.parse(raw); } catch { throw new HttpError(400, 'JSON invalide'); } }
       if (typeof body !== 'object' || body === null) throw new HttpError(400, 'JSON invalide');
-      json(res, 200, found.handler({ body, params: found.params }));
+      // Code vérifié seulement quand l'action l'exige : un code périmé ne gêne pas la saisie des scores
+      let admin;
+      const isAdmin = () => (admin ??= checkPin(req));
+      const requireAdmin = () => { if (!isAdmin()) throw new HttpError(401, 'Réservé à l\'organisateur : code organisateur requis.'); };
+      if (ADMIN_ROUTES.has(found.key)) requireAdmin();
+      if (req.method === 'GET' && pathname === '/api/state') {
+        // Rien n'a changé depuis la dernière réponse à ce terminal : 304, sans renvoyer les données
+        const etag = `W/"${boot}-${version}-${searchParams}"`;
+        res.setHeader('ETag', etag);
+        if (req.headers['if-none-match'] === etag) { res.writeHead(304, { 'Cache-Control': 'no-store' }); return res.end(); }
+      }
+      const result = found.handler({ body, params: found.params, query: searchParams, isAdmin, requireAdmin });
+      if (req.method !== 'GET') version++;
+      json(res, 200, result);
     } catch (e) {
       if (!(e instanceof HttpError)) console.error(e);
       json(res, e.status || 500, { error: e.status ? e.message : 'Erreur serveur' });
@@ -756,7 +838,7 @@ if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const dbPath = process.env.DB_PATH || path.join(__dirname, 'data', 'belote.db');
   const db = openDb(dbPath);
-  const server = createApp(db);
-  server.listen(port, () => console.log(`Belote score sur :${port} (db: ${dbPath})`));
+  const server = createApp(db, { adminPin: process.env.ADMIN_PIN });
+  server.listen(port, () => console.log(`Belote score sur :${port} (db: ${dbPath})${process.env.ADMIN_PIN ? ', code organisateur actif' : ''}`));
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); db.close(); process.exit(0); });
 }
