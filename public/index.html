@@ -137,8 +137,8 @@
 <header><span id="htitle"></span><small id="status" role="status" style="color:var(--danger);font-size:13px"></small></header>
 <!-- Onglets de l'écran d'un événement (jeu) ; masqués sur l'accueil et la préparation -->
 <nav>
-  <button data-tab="partie" class="on">Parties</button>
-  <button data-tab="classement">Classement</button>
+  <button data-tab="classement" class="on">Classement</button>
+  <button data-tab="partie">Parties</button>
 </nav>
 <main id="app"></main>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -151,7 +151,7 @@ let eventId = (() => { try { return localStorage.getItem(EVENT_KEY) || ''; } cat
 // Écrans : accueil (événements), préparation d'un événement, jeu d'un événement (onglets Parties / Classement).
 // Chacun a son adresse (#preparer/<id>, #evenement/<id>) : bouton retour du téléphone, lien partageable.
 let screen = 'home';
-let tab = 'partie';
+let tab = 'classement';
 let playerView = null;   // id du joueur dont la fiche est affichée (par-dessus l'onglet courant)
 // Tri du tableau de classement (mémorisé sur l'appareil) ; 'rank' = classement officiel
 const SORT_KEY = 'belote-tri';
@@ -605,7 +605,8 @@ function closeSheet() {
   history.replaceState(null, '', g ? '#evenement/' + g.eventId : location.pathname + location.search);
   onRoute();
 }
-function openEvent(id) { tab = 'partie'; location.hash = 'evenement/' + id; }
+// L'écran d'un événement s'ouvre sur le classement (premier onglet), ou sur les parties pour commencer à jouer
+function openEvent(id, onTab = 'classement') { tab = onTab; location.hash = 'evenement/' + id; }
 function openPrepare(id) { location.hash = 'preparer/' + id; }
 function goHome() { history.pushState(null, '', location.pathname + location.search); onRoute(); }
 function onRoute() {
@@ -1198,7 +1199,7 @@ function saveSettings(id) {
 async function startEvent(id) {
   const e = state.events.find(x => x.id === id);
   if (!isClosed(e) && settingsDirty(e) && !(await saveSettings(id))) return;
-  openEvent(id);
+  openEvent(id, 'partie');
 }
 
 // Préparation d'un événement : 1. paramètres, 2. joueurs (et équipes), 3. commencer
