@@ -355,13 +355,15 @@ function eventBar() {
   if (!ev) return '';
   const opts = eventsRecentFirst().map(e =>
     `<option value="${e.id}" ${e.id === ev.id ? 'selected' : ''}>${esc(e.name)} · ${fmtDate(e.createdAt)}${isClosed(e) ? ' · clos' : ''}</option>`).join('');
-  return `<div class="eventbar"><select onchange="pickEvent(this.value)" aria-label="Événement">${opts}</select>
-    <button class="iconbtn" title="Paramètres de l'événement" aria-label="Paramètres de l'événement" onclick="openSettings('${ev.id}')">⚙</button></div>`;
+  // Paramètres accessibles depuis l'onglet Joueurs (préparation), pas depuis Classement ni Parties (jeu)
+  const gear = tab === 'joueurs' ? `<button class="iconbtn" title="Paramètres de l'événement" aria-label="Paramètres de l'événement"
+    onclick="openSettings('${ev.id}')">⚙</button>` : '';
+  return `<div class="eventbar"><select onchange="pickEvent(this.value)" aria-label="Événement">${opts}</select>${gear}</div>`;
 }
 // Écran vide : explication et bouton vers l'étape suivante
 const emptyState = (text, label, action) => `<div class="card empty"><p>${text}</p>
   ${label ? `<button class="btn" onclick="${action}">${label}</button>` : ''}</div>`;
-const goTab = t => `tab='${t}';playerView=null;render();window.scrollTo(0,0)`;
+const goTab = t => `tab='${t}';playerView=null;hideToast();render();window.scrollTo(0,0)`;
 const noEvent = () => emptyState('Aucun événement pour l\'instant. Commencez par en créer un : une soirée, un tournoi…',
   'Créer un événement', goTab('evenements') + ";setTimeout(()=>document.getElementById('ename')?.focus())");
 
@@ -483,12 +485,15 @@ function viewGame() {
   const note = finishedNote ? `<div class="card champion" style="font-size:16px">${finishedNote}
     <button class="link" style="padding:0 0 0 6px" onclick="finishedNote='';render()">OK</button></div>` : '';
   const header = note + rulesNote(ev) + (pending.length ? `<h2 class="section">Parties en cours (${pending.length})</h2>` : '') + restNote + matchCards(pending, ev);
-  if (isTeamEvent(ev)) return ev.groups
-    ? header + viewUpcoming(ev, round) + viewTournament(ev) + viewTeams(ev)
-    : viewTeams(ev) + header + teamMatchForm(ev, pending) + viewTournament(ev);   // d'abord former les équipes
+  if (isTeamEvent(ev)) {
+    if (!ev.groups && eventTeams(ev).length < 2) return header + emptyState(`Il faut au moins 2 équipes pour jouer.
+      Les équipes se forment dans l'onglet « Joueurs ».`);
+    return ev.groups ? header + viewUpcoming(ev, round) + viewTournament(ev)
+      : header + teamMatchForm(ev, pending) + viewTournament(ev);
+  }
   const roster = rosterPlayers(ev);
   if (roster.length < 4) return header + emptyState(`Il faut au moins 4 joueurs inscrits pour jouer
-    (${roster.length ? `${roster.length} pour l'instant` : 'aucun pour l\'instant'}).`, 'Inscrire des joueurs', goTab('joueurs'));
+    (${roster.length ? `${roster.length} pour l'instant` : 'aucun pour l\'instant'}). Les joueurs s'inscrivent dans l'onglet « Joueurs ».`);
   const atTable = {};
   for (const g of pending) for (const id of [...g.a, ...g.b]) atTable[id] = g.table;
   const free = roster.filter(p => !atTable[p.id]).length;
@@ -512,8 +517,7 @@ function rulesNote(ev) {
   if (ev.entry !== 'deals') return '';
   const end = ev.endType === 'points' ? `partie en ${ev.endValue} points` : `partie en ${ev.endValue} donne${ev.endValue > 1 ? 's' : ''}`;
   return `<p class="muted">Donne par donne · ${end} · ${ev.count === 'points' ? 'enchère + points faits' : 'enchère seule'}
-    · ${ev.rounding ? 'arrondi à la dizaine' : 'sans arrondi'}
-    ${isClosed(ev) ? '' : `· <button class="link" style="padding:0" onclick="openSettings('${ev.id}')">modifier</button>`}</p>`;
+    · ${ev.rounding ? 'arrondi à la dizaine' : 'sans arrondi'}</p>`;
 }
 // Saisie directe du score final d'une partie (aussi possible en mode donne par donne)
 function totalScoreForm(g) {
@@ -704,22 +708,22 @@ let tourDraft = { groups:'2', koSize:'4' };
 
 function viewTeams(ev) {
   const teams = eventTeams(ev);
-  const locked = !!ev.groups;
+  const locked = !!ev.groups || isClosed(ev);
   const list = teams.map(t => `<div class="game"><div><b>${esc(t.name)}</b>${t.grp !== null ? ` <span class="badge">${groupName(t.grp)}</span>` : ''}
       ${teamPlayers(t, x => `<br><span class="muted">${x}</span>`)}</div>
-      <div class="actions"><button class="link" onclick="renameTeam('${t.id}')">Renommer</button>
-      ${locked ? '' : `<button class="ghost" onclick="removeTeam('${t.id}')">Retirer</button>`}</div></div>`).join('');
+      ${isClosed(ev) ? '' : `<div class="actions"><button class="link" onclick="renameTeam('${t.id}')">Renommer</button>
+      ${locked ? '' : `<button class="ghost" onclick="removeTeam('${t.id}')">Retirer</button>`}</div>`}</div>`).join('');
   const taken = new Set(teams.flatMap(t => t.players));
   const pick = k => `<select onchange="teamDraft.${k}=this.value" aria-label="Joueur ${k === 'p1' ? 1 : 2} (facultatif)">
     <option value="">Joueur ${k === 'p1' ? 1 : 2}</option>${rosterPlayers(ev).filter(p => !taken.has(p.id)).map(p =>
       `<option value="${p.id}" ${teamDraft[k] === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
-  const form = locked ? '<p class="muted">Le tournoi est lancé : les équipes sont figées.</p>'
+  const form = isClosed(ev) ? '' : ev.groups ? '<p class="muted">Le tournoi est lancé : les équipes sont figées.</p>'
     : `<div class="grid2" style="margin-top:8px">${pick('p1')}${pick('p2')}</div>
       <div class="row" style="margin-top:8px"><input placeholder="Nom de l'équipe" aria-label="Nom de l'équipe" maxlength="40"
         value="${esc(teamDraft.name)}" oninput="teamDraft.name=this.value">
       <button class="btn fit" onclick="addTeam()">Ajouter</button></div>`;
   return `<div class="card"><h2>Équipes (${teams.length})</h2>${list || '<p class="muted">Aucune équipe pour l\'instant.</p>'}${form}
-    ${locked ? '' : '<p class="muted" style="margin-bottom:0">Un nom suffit : les joueurs sont facultatifs (choisis parmi ceux de l\'onglet « Joueurs »). Sans nom, l\'équipe prend celui de ses joueurs.</p>'}</div>`;
+    ${locked ? '' : '<p class="muted" style="margin-bottom:0">Un nom suffit : les joueurs sont facultatifs (choisis parmi les joueurs inscrits ci-dessous). Sans nom, l\'équipe prend celui de ses joueurs.</p>'}</div>`;
 }
 
 function teamMatchForm(ev, pending) {
@@ -1019,7 +1023,7 @@ function viewPlayers() {
   const used = id => state.games.some(g => [...g.a, ...g.b].includes(id)) || state.teams.some(t => t.players.includes(id));
   const list = roster.map(p => `<div class="game"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}</button>
     ${isClosed(ev) ? '' : `<button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div>`).join('');
-  if (isClosed(ev)) return closedBanner(ev) + `<div class="card"><h2>Joueurs (${roster.length})</h2>${list || '<span class="muted">Aucun joueur.</span>'}</div>`;
+  if (isClosed(ev)) return closedBanner(ev) + (isTeamEvent(ev) ? viewTeams(ev) : '') + `<div class="card"><h2>Joueurs (${roster.length})</h2>${list || '<span class="muted">Aucun joueur.</span>'}</div>`;
   const otherList = others.map(p => {
     const orphan = !state.roster.some(r => r.playerId === p.id) && !used(p.id);
     return `<div class="game"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"
@@ -1027,12 +1031,13 @@ function viewPlayers() {
       ${orphan ? `<button class="ghost" onclick="delPlayer('${p.id}')">Supprimer</button>` : ''}</div>`;
   }).join('');
   const step = newSetup === ev.id ? `<div class="card" style="border:2px solid var(--accent)">
-    <p class="muted" style="margin:0">Étape 2 sur 3</p><h2 style="margin-top:2px">Joueurs de « ${esc(ev.name)} »</h2>
-    <p class="muted" style="margin-top:-4px">Inscrivez les joueurs : nouveaux noms ou joueurs d'autres événements.
-    ${isTeamEvent(ev) ? 'En équipes, c\'est facultatif : un nom d\'équipe suffit.' : ''}</p>
-    <button class="btn" style="width:100%" onclick="newSetup=null;tab='partie';render();window.scrollTo(0,0)">
-      Continuer vers les ${isTeamEvent(ev) ? 'équipes et parties' : 'parties'} →</button></div>` : '';
-  return step + `<div class="card"><h2>Ajouter un joueur</h2>
+    <p class="muted" style="margin:0">Étape 2 sur 3</p><h2 style="margin-top:2px">${isTeamEvent(ev) ? 'Équipes et joueurs' : 'Joueurs'} de « ${esc(ev.name)} »</h2>
+    <p class="muted" style="margin-top:-4px">${isTeamEvent(ev)
+      ? 'Formez les équipes ; inscrire leurs joueurs est facultatif (un nom d\'équipe suffit).'
+      : 'Inscrivez les joueurs : nouveaux noms ou joueurs d\'autres événements.'}</p>
+    <button class="btn" style="width:100%" onclick="newSetup=null;tab='partie';hideToast();render();window.scrollTo(0,0)">
+      Continuer vers les parties →</button></div>` : '';
+  return step + (isTeamEvent(ev) ? viewTeams(ev) : '') + `<div class="card"><h2>Ajouter un joueur</h2>
     <form class="row" onsubmit="addPlayer(event)"><input id="pname" placeholder="Prénom" aria-label="Prénom" maxlength="40"
       autocomplete="off" list="known-players">
     <datalist id="known-players">${others.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
