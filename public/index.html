@@ -180,6 +180,7 @@ let eventId = (() => { try { return localStorage.getItem(EVENT_KEY) || ''; } cat
 // Écrans : accueil (événements), préparation d'un événement, jeu d'un événement (onglets Parties / Classement).
 // Chacun a son adresse (#preparer/<id>, #evenement/<id>) : bouton retour du téléphone, lien partageable.
 let screen = 'home';
+let tableNo = null;   // écran d'une table (QR fixe posé sur la table)
 let tab = 'classement';
 let playerView = null;   // id du joueur dont la fiche est affichée (par-dessus l'onglet courant)
 // Tri du tableau de classement (mémorisé sur l'appareil) ; 'rank' = classement officiel
@@ -320,6 +321,7 @@ function selectEvent(id) {
   planDraft.players = null;
   teamDraft = { p1:'', p2:'', name:'' };
   settingsDraft = null;
+  qrTables = null;
 }
 const eventGames = ev => state.games.filter(g => g.eventId === ev?.id);
 const isPending = g => g.sa === null;
@@ -416,7 +418,7 @@ function render() {
   const ev = screenEvent();
   applyTheme();
   // Feuille, écran salle, résultats et QR à imprimer : plein écran, sans titre ni onglets
-  document.body.classList.toggle('sheet', !!sheetView || ['salle', 'results', 'qr'].includes(screen));
+  document.body.classList.toggle('sheet', !!sheetView || ['salle', 'results', 'qr', 'table'].includes(screen));
   document.body.classList.toggle('salle', screen === 'salle' && !sheetView);
   document.body.classList.toggle('event-screen', screen === 'event' && !!ev && !sheetView);
   renderHeader(ev);
@@ -428,7 +430,8 @@ function render() {
   if (playerView && state.players.some(p => p.id === playerView)) { app.innerHTML = viewPlayer(playerView); return; }
   playerView = null;
   if (screen !== 'home' && !ev) { app.innerHTML = loaded ? viewHome() : loading; return; }
-  app.innerHTML = { home:viewHome, prepare:() => viewPrepare(ev), salle:() => viewSalle(ev), results:() => viewResults(ev), qr:() => viewTableQr(ev) }[screen]?.()
+  app.innerHTML = { home:viewHome, prepare:() => viewPrepare(ev), salle:() => viewSalle(ev), results:() => viewResults(ev),
+    qr:() => viewTableQr(ev), table:() => viewTable(ev, tableNo) }[screen]?.()
     ?? (tab === 'classement' ? viewRanking() : viewGame());
 }
 function renderHeader(ev) {
@@ -666,6 +669,8 @@ function dealForm(g, ev) {
 // --- Feuille de points : un écran par partie, à l'adresse #feuille/<id> (lien partageable) ---
 let sheetView = null, sheetFromApp = false, loaded = false, wakeLock = null;
 function parseHash() {
+  const t = location.hash.match(/^#table\/([0-9a-f]{10})\/([1-9][0-9]{0,2})$/);
+  if (t) return { kind:'table', id:t[1], table:Number(t[2]) };
   const m = location.hash.match(/^#(evenement|preparer|feuille|salle|resultats|qr)\/([0-9a-f]{10})$/);
   return m ? { kind:m[1], id:m[2] } : { kind:'accueil' };
 }
@@ -687,7 +692,8 @@ function onRoute() {
   if (!sheetView) sheetFromApp = false;
   const id = sheetView ? state.games.find(g => g.id === sheetView)?.eventId : r.id;
   if (id && id !== eventId) selectEvent(id);
-  screen = { preparer:'prepare', accueil:'home', salle:'salle', resultats:'results', qr:'qr' }[r.kind] ?? 'event';
+  screen = { preparer:'prepare', accueil:'home', salle:'salle', resultats:'results', qr:'qr', table:'table' }[r.kind] ?? 'event';
+  tableNo = r.table ?? null;
   playerView = null;
   keepAwake();
   render();
@@ -697,7 +703,7 @@ function onRoute() {
 // Écran toujours allumé pendant qu'une feuille est ouverte (si le navigateur le permet)
 async function keepAwake() {
   try {
-    const wanted = (sheetView || screen === 'salle') && !document.hidden;
+    const wanted = (sheetView || screen === 'salle' || screen === 'table') && !document.hidden;
     if (wanted && !wakeLock && navigator.wakeLock) {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
@@ -809,16 +815,46 @@ function viewResults(ev) {
       <th style="text-align:left">Équipe A</th><th>Score</th><th style="text-align:left">Équipe B</th></tr>${history}</table></div></div>` : ''}`;
 }
 
-// QR des tables à imprimer (#qr/<id>) : chaque partie en cours ouvre directement sa feuille de points
+// Écran d'une table (#table/<id>/<n>), ouvert par son QR fixe : la feuille de la partie qui s'y joue
+// maintenant ; au tour suivant, la nouvelle partie de la table s'affiche d'elle-même
+function viewTable(ev, n) {
+  const back = `<button class="link" style="padding:0 0 12px" onclick="openEvent('${ev.id}')">← Classement</button>`;
+  const current = pendingGames(ev).find(g => g.table === n);
+  if (current) return back + viewSheet(current.id, '');
+  const atTable = eventGames(ev).filter(g => g.table === n);
+  const last = atTable.filter(g => !isPending(g)).sort((x, y) => y.finishedAt - x.finishedAt)[0];
+  const next = atTable.filter(isPending).sort((x, y) => (x.round ?? 0) - (y.round ?? 0))[0];
+  return back + `<div class="card empty"><h2>Table ${n}</h2><p>Aucune partie en cours à cette table.
+      ${isClosed(ev) ? 'L\'événement est clos.' : 'La prochaine partie s\'affichera ici automatiquement dès qu\'elle commencera.'}</p></div>`
+    + (next ? `<div class="card"><h2>Prochaine partie (${tableLabel(next)})</h2>${side(next, 'a')} <span class="muted">contre</span> ${side(next, 'b')}</div>` : '')
+    + (last ? `<div class="card"><h2>Dernière partie à cette table</h2>
+      <span class="${last.sa > last.sb ? 'win' : ''}">${side(last, 'a')} ${last.sa}</span> –
+      <span class="${last.sb > last.sa ? 'win' : ''}">${last.sb} ${side(last, 'b')}</span>
+      ${gameDeals(last).length ? `<p style="margin-bottom:0"><button class="link" style="padding:0" onclick="openSheet('${last.id}')">Voir sa feuille de points</button></p>` : ''}</div>` : '');
+}
+
+// QR des tables à imprimer (#qr/<id>) : fixes par table (imprimés une fois) ou par partie (à chaque tour)
+let qrMode = 'table', qrTables = null;
+const tablesUsed = ev => Math.max(0, ...eventGames(ev).map(g => g.table ?? 0));
 function viewTableQr(ev) {
-  const pending = pendingGames(ev);
-  const cards = pending.map(g => `<div class="card qr"><h2>${tableLabel(g)}</h2><p style="margin:0 0 8px">${side(g, 'a')}
-    <span class="muted">contre</span> ${side(g, 'b')}</p>${qrSvg(appUrl('feuille/' + g.id))}
-    <p class="muted" style="margin-bottom:0">Feuille de points de la table</p></div>`).join('');
+  const count = Math.min(99, Math.max(1, Number(qrTables) || tablesUsed(ev) || pendingGames(ev).length || 1));
+  const cards = qrMode === 'table'
+    ? Array.from({ length:count }, (_, i) => `<div class="card qr"><h2>Table ${i + 1}</h2>${qrSvg(appUrl(`table/${ev.id}/${i + 1}`))}
+        <p class="muted" style="margin-bottom:0">Scannez pour ouvrir la partie en cours à cette table</p></div>`).join('')
+    : pendingGames(ev).map(g => `<div class="card qr"><h2>${tableLabel(g)}</h2><p style="margin:0 0 8px">${side(g, 'a')}
+        <span class="muted">contre</span> ${side(g, 'b')}</p>${qrSvg(appUrl('feuille/' + g.id))}
+        <p class="muted" style="margin-bottom:0">Feuille de points de cette partie</p></div>`).join('');
+  const seg = (v, label) => `<button type="button" class="${qrMode === v ? 'on' : ''}" onclick="qrMode='${v}';render()">${label}</button>`;
   return `<div class="toolbar no-print"><button class="link" style="padding:0" onclick="history.length > 1 ? history.back() : goHome()">← Retour</button>
       <button class="btn" onclick="window.print()">Imprimer</button></div>
     <h1 class="print-title">${esc(ev.name)} · QR des tables</h1>
-    <p class="muted no-print">Une carte par partie en cours, à poser sur sa table : le QR ouvre sa feuille de points. Imprimez à nouveau à chaque tour.</p>
+    <div class="no-print"><div class="seg" style="margin-bottom:8px">${seg('table', 'Un QR fixe par table')}${seg('game', 'Un QR par partie')}</div>
+    ${qrMode === 'table'
+      ? `<p class="muted">À imprimer une seule fois : chaque QR ouvre la partie qui se joue à sa table, et passe tout seul à la suivante.</p>
+        <div class="row" style="margin-bottom:12px"><label class="fit" for="qrcount">Nombre de tables</label>
+        <input id="qrcount" type="number" inputmode="numeric" min="1" max="99" value="${count}" style="max-width:90px"
+          onchange="qrTables=this.value;render()"></div>`
+      : '<p class="muted">Une carte par partie en cours : le QR ouvre sa feuille de points. À réimprimer à chaque tour.</p>'}</div>
     <div class="qr-grid">${cards || '<div class="card muted">Aucune partie en cours : lancez les parties pour obtenir leurs QR codes.</div>'}
       <div class="card qr"><h2>Suivre l'événement</h2>${qrSvg(appUrl('evenement/' + ev.id))}
       <p class="muted" style="margin-bottom:0">Classement et parties en direct</p></div></div>`;
@@ -831,8 +867,7 @@ function shareSheet(id) {
     ?? prompt('Lien de la feuille :', url);
 }
 
-function viewSheet(id) {
-  const back = `<button class="link" style="padding:0 0 12px" onclick="closeSheet()">← Retour</button>`;
+function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onclick="closeSheet()">← Retour</button>`) {
   const g = state.games.find(x => x.id === id);
   if (!g) return back + `<div class="card muted">${loaded ? 'Feuille introuvable : la partie a peut-être été supprimée.' : 'Chargement…'}</div>`;
   const ev = state.events.find(e => e.id === g.eventId);
@@ -906,7 +941,7 @@ function submitDeal(id) {
     const data = await api('POST', `games/${id}/deals`, { idx:gameDeals(g).length, ...deal });
     dealDraft[id] = { taker:'', contract:'', coinche:1, belote:'', points:'', made:null };
     const done = data.games.find(x => x.id === id);
-    if (done?.sa !== null && !sheetView) {   // sur la feuille, le résultat est déjà affiché
+    if (done?.sa !== null && !sheetView && screen !== 'table') {   // sur la feuille, le résultat est déjà affiché
       const winner = done.sa === done.sb ? 'Égalité' : `Vainqueur : ${side(g, done.sa > done.sb ? "a" : "b")}`;
       finishedNote = `Partie terminée (${tableLabel(g)}) : ${side(g, 'a')} ${done.sa} – ${done.sb} ${side(g, 'b')}. ${winner}.`;
     }
