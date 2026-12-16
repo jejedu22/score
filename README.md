@@ -77,7 +77,8 @@ scores restent ouverts. Sans code, tout est ouvert.
 **Écran salle** (`#salle/<id>`) : grand format pour télévision ou vidéoprojecteur (classement, tables en
 cours, tour suivant, QR pour suivre sur son téléphone), défilement automatique, écran maintenu allumé.
 **Résultats** (`#resultats/<id>`) : page mise en forme pour l'impression → « Enregistrer en PDF ».
-**QR des tables** (`#qr/<id>`) : une carte par partie en cours, dont le QR ouvre la feuille de points.
+**QR des tables** (`#qr/<id>`) : soit un QR fixe par table, imprimé une fois (`#table/<id>/<n>` ouvre
+la partie qui se joue à cette table et passe seul à la suivante), soit un QR par partie en cours.
 Les QR codes utilisent `public/vendor/qrcode.js` (qrcode-generator de Kazuhiko Arase, licence MIT).
 
 **Statistiques des donnes** (Classement, résultats, fiche joueur) : contrats pris et réussis, contrat
