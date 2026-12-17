@@ -138,18 +138,78 @@
   .qr-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:12px; }
   .qr-grid .card { text-align:center; margin:0; break-inside:avoid; }
   .toolbar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
-  /* Écran salle : grand format pour télévision ou vidéoprojecteur */
-  body.salle main { max-width:none; padding:16px 2.5vw 40px; font-size:clamp(16px, 1.6vw, 30px); }
-  body.salle h1 { font-size:2.2em; margin:0 0 .4em; }
-  body.salle .card { padding:1em; }
-  body.salle .card h2 { font-size:1.3em; }
-  body.salle table td, body.salle table th { padding:.45em .4em; }
-  body.salle .tag { font-size:.75em; }
-  .salle-grid { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); gap:2vw; align-items:start; }
-  @media (max-width:800px) { .salle-grid { grid-template-columns:1fr; } }
-  .salle-close { position:fixed; top:8px; right:12px; opacity:.35; font-size:22px; background:none; border:0; color:var(--ink); }
-  .salle-close:hover { opacity:1; }
-  .live-score { font-weight:700; font-size:1.25em; white-space:nowrap; }
+  /* Écran salle : plein écran pour télévision ou vidéoprojecteur. Tout est proportionnel à la hauteur
+     de l'écran (vh), fond sombre, aucune barre de défilement : le contenu tourne par pages */
+  body.salle { --bg:#0e1411; --card:#17201b; --ink:#eef3ef; --muted:#8fa196; --line:#26332c; --accent:#4cc38a; overflow:hidden; }
+  :root[data-theme=bleu] body.salle { --accent:#6aa8ef; }
+  :root[data-theme=bordeaux] body.salle { --accent:#e27d97; }
+  :root[data-theme=violet] body.salle { --accent:#a991ef; }
+  :root[data-theme=orange] body.salle { --accent:#f0a65b; }
+  :root[data-theme=ardoise] body.salle { --accent:#9fb3c8; }
+  html:has(body.salle) { background:#0e1411; }
+  body.salle main { max-width:none; padding:0; height:100vh; overflow:hidden; font-size:2.4vh; }
+  .tv { height:100vh; box-sizing:border-box; display:grid; grid-template-rows:auto auto minmax(0, 1fr); gap:2.2vh; padding:2.6vh 2.6vw; }
+  .tv-head { display:flex; align-items:center; gap:2.2vw; min-width:0; }
+  .tv-head > div:first-child { min-width:0; }
+  .tv-title { font-size:5.4vh; font-weight:800; line-height:1.05; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tv-meta { color:var(--muted); font-size:2.4vh; margin-top:.8vh; }
+  .tv-clock { margin-left:auto; font-size:5.4vh; font-weight:700; font-variant-numeric:tabular-nums; }
+  .tv-qr { flex:0 0 auto; text-align:center; font-size:1.5vh; color:var(--muted); line-height:1.2; }
+  .tv-qr svg { display:block; width:11vh; height:11vh; border-radius:1vh; margin-bottom:.5vh; }
+  .tv-champion { background:var(--accent); color:#0e1411; border-radius:2vh; padding:1.6vh 2vw; font-size:4.2vh; font-weight:800; text-align:center; }
+  .tv-champion small { font-size:2.4vh; font-weight:600; opacity:.8; }
+  .tv-body { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(0, 1fr); gap:2.4vw; min-height:0; }
+  .tv-panel { background:var(--card); border:1px solid var(--line); border-radius:2vh; padding:2.2vh 1.8vw; min-height:0; overflow:hidden; display:flex; flex-direction:column; }
+  .tv-panel h2 { font-size:3.4vh; margin:0 0 1.4vh; display:flex; justify-content:space-between; align-items:center; gap:1vw; }
+  .tv-panel h3 { font-size:2.4vh; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin:2.2vh 0 1vh; }
+  .tv-dots { flex:0 0 auto; }
+  .tv-dots i { display:inline-block; width:1.3vh; height:1.3vh; border-radius:50%; background:var(--line); margin-left:.7vh; }
+  .tv-dots i.on { background:var(--accent); }
+  .tv-row { display:grid; grid-template-columns:7vh minmax(0, 1fr) 10vh 10vh 13vh; align-items:center; min-height:6.1vh; border-bottom:1px solid var(--line); font-size:3vh; }
+  .tv-row.head { min-height:3.6vh; font-size:1.8vh; color:var(--muted); text-transform:uppercase; letter-spacing:.04em;
+    position:sticky; top:0; z-index:1; background:var(--card); }
+  .tv-scroll { flex:1; min-height:0; overflow:hidden; }
+  .tv-row.qualif { background:color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tv-rank { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .tv-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tv-name small { display:block; font-size:1.8vh; color:var(--muted); overflow:hidden; text-overflow:ellipsis; }
+  .tv-num { text-align:right; font-variant-numeric:tabular-nums; }
+  .tv-wins { color:var(--accent); font-weight:700; }
+  .tv-pts { font-weight:800; }
+  .tv-tables { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1.6vh 1.2vw; }
+  .tv-table { background:var(--bg); border-radius:1.4vh; padding:1.3vh 1.1vw; border-left:.6vh solid var(--accent); min-width:0; }
+  .tv-table-head { display:flex; justify-content:space-between; align-items:baseline; gap:1vw; font-size:1.9vh; color:var(--muted); margin-bottom:.6vh; }
+  .tv-table-head b { color:var(--ink); font-size:2.6vh; white-space:nowrap; }
+  .tv-side { display:flex; justify-content:space-between; align-items:baseline; gap:1vw; font-size:2.4vh; }
+  .tv-side span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tv-side b { font-size:3.3vh; font-variant-numeric:tabular-nums; }
+  .tv-side.lead b { color:var(--accent); }
+  .tv-bar { height:.7vh; background:var(--line); border-radius:1vh; margin-top:1vh; overflow:hidden; }
+  .tv-bar i { display:block; height:100%; background:var(--accent); }
+  .tv-small { font-size:1.7vh; color:var(--muted); margin-top:.5vh; }
+  .tv-line { display:flex; justify-content:space-between; gap:1vw; padding:1vh 0; border-bottom:1px solid var(--line); font-size:2.4vh; }
+  .tv-line span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tv-line .w { color:var(--accent); font-weight:700; }
+  .tv-bracket { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); gap:1.4vw; height:100%; }
+  .tv-bracket > div { display:grid; grid-template-rows:auto minmax(0, 1fr); height:100%; }
+  .tv-bracket > div > div { display:flex; flex-direction:column; justify-content:space-around; }
+  .tv-bracket h3 { margin:0 0 1vh; text-align:center; }
+  .tv .muted { font-size:.8em; }
+  .tv-match { background:var(--bg); border-radius:1.2vh; padding:1vh .9vw; margin:.7vh 0; font-size:2.3vh; }
+  .tv-match div { display:flex; justify-content:space-between; gap:.8vw; }
+  .tv-match span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tv-match .w { color:var(--accent); font-weight:800; }
+  .tv-empty { color:var(--muted); font-size:2.8vh; margin:auto; text-align:center; }
+  .tv-fade { animation:tvfade .7s ease; }
+  @keyframes tvfade { from { opacity:0; transform:translateY(1.2vh); } }
+  @media (max-aspect-ratio:1/1) {
+    .tv-body { grid-template-columns:1fr; grid-template-rows:minmax(0, 1.2fr) minmax(0, 1fr); }
+    .tv-title { white-space:normal; font-size:4vh; }
+    .tv-clock { font-size:4vh; }
+  }
+  .salle-close { position:fixed; top:1.2vh; right:1.2vw; z-index:5; font-size:3vh; width:6vh; height:6vh; border-radius:50%;
+    background:var(--card); border:1px solid var(--line); color:var(--ink); opacity:0; transition:opacity .3s; }
+  body.pointer .salle-close { opacity:.8; }
   /* Impression (PDF) : papier blanc, sans boutons */
   @media print {
     :root, :root[data-theme] { --bg:#fff; --card:#fff; --ink:#000; --muted:#555; --line:#ccc; }
@@ -433,6 +493,7 @@ function render() {
   app.innerHTML = { home:viewHome, prepare:() => viewPrepare(ev), salle:() => viewSalle(ev), results:() => viewResults(ev),
     qr:() => viewTableQr(ev), table:() => viewTable(ev, tableNo) }[screen]?.()
     ?? (tab === 'classement' ? viewRanking() : viewGame());
+  if (screen === 'salle') tvRestore();
 }
 function renderHeader(ev) {
   const logo = '<img class="logo" src="icons/icon.svg" alt="" width="32" height="32">';
@@ -765,35 +826,149 @@ function plainRanking(ev, games) {
       <td class="${p.rank === 1 ? 'win' : ''}"><b>${p.wins}</b></td><td>${p.pts}</td></tr>`).join('')}</table>`;
 }
 
-// Écran salle (#salle/<id>) : classement, tables en cours, tour suivant, QR pour suivre sur son téléphone
-function viewSalle(ev) {
-  const games = finishedGames(ev), pending = pendingGames(ev), round = currentRound(ev);
-  const next = eventGames(ev).filter(g => isPending(g) && g.round !== null && g.round === (round ?? 0) + 1);
-  const live = pending.map(g => {
-    const deals = gameDeals(g), [a, b] = dealTotals(deals);
-    return `<div class="game"><div>${side(g, 'a')}<br>${side(g, 'b')}</div>
-      ${deals.length ? `<div class="live-score">${a}<br>${b}</div>` : ''}<span class="tag">${tableLabel(g)}</span></div>`;
-  }).join('');
-  const champion = ev.groups ? bracketCard(ev) : '';
-  return `<button class="salle-close no-print" onclick="goHome()" aria-label="Fermer l'écran salle" title="Fermer">✕</button>
-    <h1>${esc(ev.name)}</h1>
-    <div class="salle-grid"><div>${champion}${ev.groups && !eventGames(ev).some(g => g.stage === 'ko') ? groupCards(ev) : ''}
-      <div class="card"><h2>${ev.groups ? 'Bilan des équipes' : 'Classement'}</h2>${plainRanking(ev, games)}</div></div>
-    <div>${pending.length ? `<div class="card"><h2>En cours</h2>${live}</div>` : ''}
-      ${next.length ? `<div class="card"><h2>Tour suivant</h2>${next.map(g => `<div class="game"><span>${side(g, 'a')}
-        <span class="muted">contre</span> ${side(g, 'b')}</span><span class="tag">${tableLabel(g)}</span></div>`).join('')}</div>` : ''}
-      <div class="card qr" style="text-align:center"><h2>Suivre sur votre téléphone</h2>${qrSvg(appUrl('evenement/' + ev.id))}</div></div></div>`;
+// --- Écran salle (#salle/<id>) : grand écran, sans défilement ---
+// À gauche, des pages qui tournent (classement par pages, poules, phase finale) ; à droite, les tables en
+// cours (par pages) puis le tour suivant, ou les derniers résultats entre deux tours.
+// Chaque panneau défile lentement quand son contenu dépasse (pause en haut et en bas) ; s'il a plusieurs
+// vues (tournoi : phase finale, poules, bilan), il passe à la suivante une fois arrivé en bas.
+const TV_PERIOD = 12_000, TV_PAUSE_TOP = 3000, TV_PAUSE_END = 4000;
+const tvState = { l:{ page:0, phase:'top', since:Date.now(), pos:0, key:'' }, r:{ page:0, phase:'top', since:Date.now(), pos:0, key:'' } };
+const MEDALS = ['🥇', '🥈', '🥉'];
+
+function tvRows(rows, { team, perGroup } = {}) {
+  const head = `<div class="tv-row head"><span>#</span><span>${team ? 'Équipe' : 'Joueur'}</span><span class="tv-num">Parties</span>
+    <span class="tv-num">Vict.</span><span class="tv-num">Points</span></div>`;
+  return head + rows.map(p => `<div class="tv-row ${perGroup && p.rank <= perGroup ? 'qualif' : ''}">
+    <span class="tv-rank">${p.rank <= 3 && !perGroup ? MEDALS[p.rank - 1] : p.rank}</span>
+    <span class="tv-name">${esc(p.name)}${team && p.players ? teamPlayers(p, x => `<small>${x}</small>`) : ''}</span>
+    <span class="tv-num">${p.games}</span><span class="tv-num tv-wins">${p.wins}</span><span class="tv-num tv-pts">${p.pts}</span></div>`).join('');
 }
-// Défilement lent de l'écran salle quand le contenu dépasse (pause en haut et en bas)
-let sallePause = 0;
+// Pages de gauche : { title, html }
+function tvLeftPages(ev) {
+  const team = isTeamEvent(ev), games = finishedGames(ev), pages = [];
+  const ko = eventGames(ev).filter(g => g.stage === 'ko');
+  if (ko.length) {
+    const sizes = [...new Set(ko.map(g => g.ko))].sort((x, y) => y - x);
+    const match = g => {
+      const done = !isPending(g);
+      const line = (k, sc, win) => `<div><span class="${win ? 'w' : ''}">${side(g, k)}</span><b class="${win ? 'w' : ''}">${done ? sc : ''}</b></div>`;
+      return `<div class="tv-match">${line('a', g.sa, done && g.sa > g.sb)}${line('b', g.sb, done && g.sb > g.sa)}</div>`;
+    };
+    pages.push({ title:'Phase finale', html:`<div class="tv-bracket">${sizes.map(size => `<div><h3>${KO_NAMES[size]}${size > 2 ? 's' : ''}</h3>
+      <div>${ko.filter(g => g.ko === size).sort((x, y) => x.slot - y.slot).map(match).join('')}</div></div>`).join('')}</div>` });
+  }
+  if (ev.groups) {
+    const perGroup = ev.koSize / ev.groups;
+    for (let g = 0; g < ev.groups; g++) {
+      const rows = groupStandings(ev, g).map((t, i) => ({ ...t, rank:i + 1 }));
+      pages.push({ title:groupName(g), html:tvRows(rows, { team:true, perGroup }) + '<p class="tv-small">Surlignées : places qualificatives.</p>' });
+    }
+  }
+  const st = team ? teamStats(ev, games).filter(t => t.games).sort((x, y) => y.wins - x.wins || y.pts - x.pts || byName(x, y)) : stats(games);
+  const ranked = withRanks(st);
+  const title = ev.groups ? 'Bilan des équipes' : 'Classement';
+  if (ranked.length) pages.push({ title, html:tvRows(ranked, { team }) });
+  else if (!ev.groups) pages.push({ title, html:'<p class="tv-empty">Aucune partie terminée pour l\'instant.</p>' });
+  return pages;
+}
+// Carte d'une table en cours : score en direct (donne par donne) et progression vers la fin de partie
+function tvTable(ev, g) {
+  const deals = gameDeals(g), [a, b] = dealTotals(deals);
+  const label = tableLabel(g).split(' · ');
+  const tableName = label.find(x => x.startsWith('Table')) ?? label[0];
+  // Le tour en cours est déjà dans le titre du panneau
+  const sub = label.filter(x => x !== tableName && x !== `Tour ${currentRound(ev)}`).join(' · ');
+  const progress = !deals.length ? 0 : ev.endType === 'rounds' ? deals.length / ev.endValue : Math.max(a, b) / ev.endValue;
+  const scored = deals.length > 0;
+  return `<div class="tv-table"><div class="tv-table-head"><b>${tableName}</b><span>${sub}</span></div>
+    <div class="tv-side ${scored && a > b ? 'lead' : ''}"><span>${side(g, 'a')}</span><b>${scored ? a : ''}</b></div>
+    <div class="tv-side ${scored && b > a ? 'lead' : ''}"><span>${side(g, 'b')}</span><b>${scored ? b : ''}</b></div>
+    ${ev.entry === 'deals' ? `<div class="tv-bar"><i style="width:${Math.min(100, Math.round(100 * progress))}%"></i></div>
+      <div class="tv-small">${deals.length} donne${deals.length > 1 ? 's' : ''} · ${ev.endType === 'points' ? `objectif ${ev.endValue} pts` : `sur ${ev.endValue}`}</div>`
+      : '<div class="tv-small">en cours</div>'}</div>`;
+}
+function tvRightPages(ev) {
+  const pending = pendingGames(ev), round = currentRound(ev);
+  const next = eventGames(ev).filter(g => isPending(g) && g.round !== null && g.round === (round ?? 0) + 1);
+  const nextHtml = next.length ? `<h3>Tour suivant</h3>${next.slice(0, 6).map(g => `<div class="tv-line"><span>${side(g, 'a')}
+    <span class="muted">contre</span> ${side(g, 'b')}</span><span class="muted">Table ${g.table}</span></div>`).join('')}` : '';
+  if (pending.length) return [{ title:`En cours${round ? ` · tour ${round}` : ''}`,
+    html:`<div class="tv-tables">${pending.map(g => tvTable(ev, g)).join('')}</div>${nextHtml}` }];
+  // Entre deux tours, ou une fois tout joué : derniers résultats
+  const last = finishedGames(ev).slice(-8).reverse();
+  return [{ title:'Derniers résultats', html:(last.length ? last.map(g => `<div class="tv-line">
+    <span class="${g.sa > g.sb ? 'w' : ''}">${side(g, 'a')} ${g.sa}</span><span class="${g.sb > g.sa ? 'w' : ''}">${g.sb} ${side(g, 'b')}</span></div>`).join('')
+    : '<p class="tv-empty">Les parties s\'afficheront ici.</p>') + nextHtml }];
+}
+const tvClock = () => new Date().toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' });
+function viewSalle(ev) {
+  const left = tvLeftPages(ev), right = tvRightPages(ev);
+  const [l, r] = [left[tvState.l.page % left.length], right[tvState.r.page % right.length]];
+  // Nouvelle vue dans un panneau : transition et défilement depuis le haut ; simple mise à jour des scores : rien ne bouge
+  const fade = {};
+  for (const [k, view] of [['l', l], ['r', r]]) {
+    const st = tvState[k];
+    fade[k] = view.title !== st.key ? 'tv-fade' : '';
+    if (fade[k]) Object.assign(st, { key:view.title, pos:0, phase:'top', since:Date.now() });
+  }
+  const dots = (pages, cur) => pages.length > 1 ? `<span class="tv-dots">${pages.map(p => `<i class="${p === cur ? 'on' : ''}"></i>`).join('')}</span>` : '';
+  const played = ev.played ?? finishedGames(ev).length, round = currentRound(ev);
+  const final = eventGames(ev).find(g => g.stage === 'ko' && g.ko === 2 && !isPending(g));
+  const champion = final && teamOf(final.sa > final.sb ? final.teamA : final.teamB);
+  return `<button class="salle-close no-print" onclick="goHome()" aria-label="Fermer l'écran salle" title="Fermer (Échap)">✕</button>
+  <div class="tv"><div class="tv-head"><div><div class="tv-title">${esc(ev.name)}</div>
+      <div class="tv-meta">${[round ? `Tour ${round}` : '', `${played} partie${played > 1 ? 's' : ''} jouée${played > 1 ? 's' : ''}`,
+        isClosed(ev) ? 'Événement clos' : ''].filter(Boolean).join(' · ')}</div></div>
+      <div class="tv-clock" id="tv-clock">${tvClock()}</div>
+      <div class="tv-qr">${qrSvg(appUrl('evenement/' + ev.id))}Suivre sur<br>son téléphone</div></div>
+    ${champion ? `<div class="tv-champion">🏆 ${esc(champion.name)} ${teamPlayers(champion, x => `<small>(${x})</small>`)}</div>` : '<div></div>'}
+    <div class="tv-body">
+      <section class="tv-panel"><h2><span>${l.title}</span>${dots(left, l)}</h2>
+        <div class="tv-scroll ${fade.l}" data-side="l" data-pages="${left.length}">${l.html}</div></section>
+      <section class="tv-panel"><h2><span>${r.title}</span>${dots(right, r)}</h2>
+        <div class="tv-scroll ${fade.r}" data-side="r" data-pages="${right.length}">${r.html}</div></section>
+    </div></div>`;
+}
+// Horloge chaque seconde ; pages suivantes toutes les TV_PERIOD ms
 setInterval(() => {
   if (screen !== 'salle' || sheetView) return;
-  const max = document.documentElement.scrollHeight - innerHeight;
-  if (max <= 4) return;
-  if (sallePause > 0) return void sallePause--;
-  if (scrollY >= max - 1) { sallePause = 60; setTimeout(() => window.scrollTo({ top:0, behavior:'smooth' }), 2500); }
-  else window.scrollBy(0, 1);
-}, 50);
+  const clock = document.getElementById('tv-clock');
+  if (clock) clock.textContent = tvClock();
+}, 1000);
+// Défilement des panneaux et changement de vue (toutes les 40 ms ; vitesse proportionnelle à la hauteur d'écran)
+setInterval(() => {
+  if (screen !== 'salle' || sheetView) return;
+  const now = Date.now();
+  let next = false;
+  for (const k of ['l', 'r']) {
+    const el = document.querySelector(`.tv-scroll[data-side="${k}"]`), st = tvState[k];
+    if (!el) continue;
+    const max = el.scrollHeight - el.clientHeight, overflow = max > 2, pages = Number(el.dataset.pages);
+    if (st.phase === 'top' && now - st.since > (overflow ? TV_PAUSE_TOP : TV_PERIOD)) Object.assign(st, { phase:overflow ? 'scroll' : 'end', since:now });
+    else if (st.phase === 'scroll') {
+      st.pos = Math.min(max, st.pos + innerHeight / 1400);
+      el.scrollTop = st.pos;
+      if (st.pos >= max - 1) Object.assign(st, { phase:'end', since:now });
+    } else if (st.phase === 'end' && now - st.since > (overflow ? TV_PAUSE_END : 0)) {
+      if (pages > 1) { st.page++; next = true; }   // vue suivante (redessinée depuis le haut)
+      else { el.scrollTo({ top:0, behavior:'smooth' }); Object.assign(st, { phase:'top', since:now, pos:0 }); }
+    }
+  }
+  if (next) render();
+}, 40);
+// Après un rendu (scores mis à jour), chaque panneau reprend où il en était
+function tvRestore() {
+  for (const el of document.querySelectorAll('.tv-scroll')) el.scrollTop = tvState[el.dataset.side].pos;
+}
+// Échap pour quitter ; la croix n'apparaît qu'en bougeant la souris
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && screen === 'salle') goHome(); });
+let pointerTimer;
+document.addEventListener('mousemove', () => {
+  if (screen !== 'salle') return;
+  document.body.classList.add('pointer');
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(() => document.body.classList.remove('pointer'), 2500);
+});
 
 // Résultats imprimables (#resultats/<id>) : « Imprimer » → « Enregistrer en PDF »
 function viewResults(ev) {

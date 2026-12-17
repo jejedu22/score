@@ -74,8 +74,11 @@ Pas d'authentification intégrée : renseigner `BASIC_AUTH_USERS` dans `.env` et
 tournoi et planification, et pour corriger ou supprimer un résultat. Lancer une partie et saisir les
 scores restent ouverts. Sans code, tout est ouvert.
 
-**Écran salle** (`#salle/<id>`) : grand format pour télévision ou vidéoprojecteur (classement, tables en
-cours, tour suivant, QR pour suivre sur son téléphone), défilement automatique, écran maintenu allumé.
+**Écran salle** (`#salle/<id>`) : plein écran pour télévision ou vidéoprojecteur, fond sombre, tailles
+proportionnelles à l'écran. Bandeau (événement, tour, heure, QR pour suivre), classement avec podium,
+tables en cours avec score et progression, tour suivant ou derniers résultats, vainqueur du tournoi.
+Chaque panneau défile seul quand il déborde ; en tournoi, les vues (phase finale, poules, bilan) tournent.
+Échap ou ✕ pour quitter ; écran maintenu allumé.
 **Résultats** (`#resultats/<id>`) : page mise en forme pour l'impression → « Enregistrer en PDF ».
 **QR des tables** (`#qr/<id>`) : soit un QR fixe par table, imprimé une fois (`#table/<id>/<n>` ouvre
 la partie qui se joue à cette table et passe seul à la suivante), soit un QR par partie en cours.
