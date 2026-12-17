@@ -341,6 +341,11 @@ test('réglages : validation, couleurs modifiables même clos, arrondi désactiv
   assert.equal((await set({ endType: 'points', endValue: 50 })).status, 400);
   assert.equal((await set({ theme: 'rose' })).status, 400);
   assert.equal((await set({ rounding: 'oui' })).status, 400);
+  assert.equal((await set({ ambiance: 'carnaval' })).status, 400);
+  assert.equal((await set({ ambiance: 'halloween' })).data.events[0].ambiance, 'halloween');
+  const noel = (await api.call('POST', '/api/events', { name: 'Réveillon', ambiance: 'noel', theme: 'bordeaux' })).data;
+  assert.deepEqual(['ambiance', 'theme'].map(k => noel.events.find(e => e.id === noel.created)[k]), ['noel', 'bordeaux']);
+  assert.equal((await api.call('POST', '/api/events', { name: 'X', ambiance: 'carnaval' })).status, 400);
   const ok = await set({ entry: 'deals', endType: 'rounds', endValue: 8, count: 'contract', rounding: false, theme: 'bleu' });
   const ev = ok.data.events[0];
   assert.deepEqual([ev.entry, ev.endType, ev.endValue, ev.count, ev.rounding, ev.theme], ['deals', 'rounds', 8, 'contract', false, 'bleu']);
@@ -349,6 +354,7 @@ test('réglages : validation, couleurs modifiables même clos, arrondi désactiv
   assert.deepEqual([g.sa, g.sb], [1275, 984]);
   await api.call('PATCH', `/api/events/${eventId}`, { closed: true });
   assert.equal((await set({ theme: 'violet' })).status, 200);                      // couleurs : oui
+  assert.equal((await set({ ambiance: 'paques' })).status, 200);                   // ambiance : oui
   assert.equal((await set({ endValue: 6 })).status, 409);                          // règles : non
 });
 

@@ -13,6 +13,8 @@ const MAX_SCORE = 100_000;
 const MAX_NAME = 40;
 const MAX_ROUNDS = 30;
 const THEMES = ['vert', 'bleu', 'bordeaux', 'violet', 'orange', 'ardoise'];
+// Ambiances visuelles (décor, motifs, animation de l'écran salle), en plus des couleurs
+const AMBIANCES = ['aucune', 'noel', 'nouvel-an', 'saint-valentin', 'paques', 'fete-travail', '14-juillet', 'halloween'];
 
 const uid = () => crypto.randomBytes(5).toString('hex');
 const cleanName = v => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, MAX_NAME);
@@ -105,6 +107,7 @@ function openDb(dbPath) {
   addColumn('events', 'count_mode', "TEXT NOT NULL DEFAULT 'points'");  // 'contract' ou 'points'
   addColumn('events', 'rounding', 'INTEGER NOT NULL DEFAULT 1');
   addColumn('events', 'theme', "TEXT NOT NULL DEFAULT 'vert'");
+  addColumn('events', 'ambiance', "TEXT NOT NULL DEFAULT 'aucune'");
   db.exec(`
   -- Donnes d'une partie saisie donne par donne (points marqués calculés à la saisie)
   CREATE TABLE IF NOT EXISTS deals (
@@ -239,7 +242,7 @@ function createApp(db, options = {}) {
   function getState(scope) {
     const events = db.prepare(`SELECT id, name, created_at AS createdAt, mode, closed_at AS closedAt,
       groups, ko_size AS koSize, entry, end_type AS endType, end_value AS endValue, count_mode AS count,
-      rounding, theme,
+      rounding, theme, ambiance,
       (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NOT NULL) AS played,
       (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NULL) AS todo
       FROM events e ORDER BY created_at, rowid`).all().map(e => ({ ...e, rounding: !!e.rounding }));
@@ -315,6 +318,7 @@ function createApp(db, options = {}) {
     const s = {
       entry: body.entry ?? ev.entry, end_type: body.endType ?? ev.end_type, end_value: Number(body.endValue ?? ev.end_value),
       count_mode: body.count ?? ev.count_mode, rounding: body.rounding ?? !!ev.rounding, theme: body.theme ?? ev.theme,
+      ambiance: body.ambiance ?? ev.ambiance,
     };
     if (!['total', 'deals'].includes(s.entry)) throw new HttpError(400, 'Mode de saisie invalide');
     if (!['points', 'rounds'].includes(s.end_type)) throw new HttpError(400, 'Fin de partie invalide');
@@ -324,6 +328,7 @@ function createApp(db, options = {}) {
     if (!['contract', 'points'].includes(s.count_mode)) throw new HttpError(400, 'Décompte invalide');
     if (typeof s.rounding !== 'boolean') throw new HttpError(400, 'Arrondi invalide');
     if (!THEMES.includes(s.theme)) throw new HttpError(400, 'Couleurs invalides');
+    if (!AMBIANCES.includes(s.ambiance)) throw new HttpError(400, 'Ambiance invalide');
     return { ...s, rounding: s.rounding ? 1 : 0 };
   }
 
@@ -365,7 +370,12 @@ function createApp(db, options = {}) {
       const id = uid();
       const mode = body.mode ?? 'individual';
       if (!['individual', 'team'].includes(mode)) throw new HttpError(400, 'Mode invalide');
-      db.prepare('INSERT INTO events (id, name, created_at, mode) VALUES (?, ?, ?, ?)').run(id, eventName(body), Date.now(), mode);
+      // Ambiance et couleurs facultatives dès la création (l'interface propose celle de la période)
+      const ambiance = body.ambiance ?? 'aucune', theme = body.theme ?? 'vert';
+      if (!AMBIANCES.includes(ambiance)) throw new HttpError(400, 'Ambiance invalide');
+      if (!THEMES.includes(theme)) throw new HttpError(400, 'Couleurs invalides');
+      db.prepare('INSERT INTO events (id, name, created_at, mode, ambiance, theme) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, eventName(body), Date.now(), mode, ambiance, theme);
       return { ...getState(), created: id };
     },
 
@@ -390,11 +400,11 @@ function createApp(db, options = {}) {
         if (body.settings !== undefined) {
           if (typeof body.settings !== 'object' || body.settings === null) throw new HttpError(400, 'Réglages invalides');
           const s = parseSettings(body.settings, ev);
-          // Les couleurs restent modifiables sur un événement clos, pas les règles de partie
+          // Les couleurs et l'ambiance restent modifiables sur un événement clos, pas les règles de partie
           const rulesChanged = ['entry', 'end_type', 'end_value', 'count_mode', 'rounding'].some(k => s[k] !== ev[k]);
           if (rulesChanged) assertOpen(getEvent(ev.id));
-          db.prepare(`UPDATE events SET entry = ?, end_type = ?, end_value = ?, count_mode = ?, rounding = ?, theme = ?
-            WHERE id = ?`).run(s.entry, s.end_type, s.end_value, s.count_mode, s.rounding, s.theme, ev.id);
+          db.prepare(`UPDATE events SET entry = ?, end_type = ?, end_value = ?, count_mode = ?, rounding = ?, theme = ?,
+            ambiance = ? WHERE id = ?`).run(s.entry, s.end_type, s.end_value, s.count_mode, s.rounding, s.theme, s.ambiance, ev.id);
         }
       });
       return getState();
