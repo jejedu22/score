@@ -90,3 +90,9 @@ moyen, capots, coinches gagnées, chutes infligées.
 Chaque écran ne charge que ses données (`/api/state?scope=home`, `?event=<id>`, `?game=<id>`), et le
 serveur répond `304` tant que rien n'a changé.
 
+**Ambiances** (paramètres de l'événement) : Noël, Nouvel an, Saint-Valentin, Pâques, Fête du travail,
+14 juillet, Halloween ou aucune. Chacune donne une icône à côté du nom, des motifs de fond très
+discrets, des couleurs proposées et, sur l'écran salle, une animation (neige, confettis, cœurs,
+chauves-souris…), coupée si l'appareil demande moins d'animations. À la création, l'ambiance de la
+période est proposée. Tout est dessiné dans l'application (emoji ou SVG), sans image téléchargée.
+

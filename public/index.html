@@ -131,6 +131,23 @@
   .evactions { display:flex; flex-wrap:wrap; gap:0 6px; margin:4px 0 0 -6px; }
   .evactions button { font-size:14px; }
   .err { color:var(--danger); font-size:14px; min-height:18px; }
+  /* Ambiances : motifs de fond très discrets, animation de l'écran salle (derrière les panneaux) */
+  body { background-image:var(--motifs, none); background-size:260px 270px; background-attachment:fixed; }
+  .amb-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(132px, 1fr)); gap:6px; }
+  .amb-grid button { padding:8px 6px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; font-size:14px; }
+  .amb-grid button.on { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  #fx { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:0; }
+  .tv { position:relative; z-index:1; }
+  #fx span { position:absolute; line-height:1; will-change:transform; animation-timing-function:linear; animation-iteration-count:infinite; }
+  #fx .down { top:-8vh; animation-name:fx-down; }
+  #fx .up { bottom:-8vh; animation-name:fx-up; }
+  #fx .across { left:-8vw; animation-name:fx-across; }
+  #fx .confetti { top:-4vh; width:.9vh; height:1.8vh; border-radius:.2vh; animation-name:fx-down; }
+  @keyframes fx-down { to { transform:translate(var(--dx, 0), 112vh) rotate(var(--rot, 0deg)); } }
+  @keyframes fx-up { to { transform:translate(var(--dx, 0), -112vh); } }
+  @keyframes fx-across { to { transform:translate(112vw, var(--dy, 0)); } }
+  @media (prefers-reduced-motion:reduce) { #fx { display:none; } }
+  @media print { body { background-image:none; } #fx { display:none; } }
   .tablewrap { overflow-x:auto; }
   .tablewrap table { font-size:14px; }
   .tablewrap td, .tablewrap th { white-space:nowrap; padding:6px 5px; }
@@ -230,6 +247,7 @@
 </nav>
 <main id="app"></main>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="fx" aria-hidden="true"></div>
 
 <script src="coinche.js"></script>
 <script src="vendor/qrcode.js"></script>
@@ -465,10 +483,83 @@ function withRanks(st) {
 }
 
 const THEMES = { vert:'#1f6b4a', bleu:'#1d5fa8', bordeaux:'#8e2440', violet:'#5b3fa6', orange:'#a8500a', ardoise:'#3d4f63' };
+// Ambiances : icône, couleurs proposées, motifs de fond, animation de l'écran salle.
+// Tout est dessiné ici (emoji ou SVG), sans image téléchargée : fonctionne hors ligne.
+const MUGUET = `<g><path d="M18 46C4 36 6 16 14 6c2 14 6 28 4 40z" fill="#4f9d4f"/>
+  <path d="M21 46c0-16 2-28 10-38" fill="none" stroke="#3d7d3d" stroke-width="1.6"/>${[[29, 13], [27, 20], [25, 27], [24, 34]]
+  .map(([x, y]) => `<circle cx="${x + 3}" cy="${y + 3}" r="3.4" fill="#fff" stroke="#9cc79c" stroke-width=".8"/>`).join('')}</g>`;
+const MUGUET_URL = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 48">${MUGUET}</svg>`);
+const AMBIANCES = {
+  aucune:           { label:'Aucune' },
+  noel:             { label:'Noël', icon:'🎄', theme:'bordeaux', motifs:['🎄', '❄️', '⭐', '🎁', '❄️'],
+                      fx:{ kind:'down', items:['❄️', '❄️', '❅', '❆'], count:34, size:[1.6, 3.4], speed:[9, 18] } },
+  'nouvel-an':      { label:'Nouvel an', icon:'🥂', theme:'ardoise', motifs:['🎆', '🥂', '✨', '🎉', '✨'],
+                      fx:{ kind:'confetti', colors:['#f5c542', '#ffffff', '#d9d9d9', '#e8b23a', '#f7e08b'], count:60, speed:[6, 12] } },
+  'saint-valentin': { label:'Saint-Valentin', icon:'❤️', theme:'bordeaux', motifs:['❤️', '💌', '🌹', '💕', '❤️'],
+                      fx:{ kind:'up', items:['❤️', '💗', '💕', '💖'], count:20, size:[1.8, 3.6], speed:[10, 20] } },
+  paques:           { label:'Pâques', icon:'🐣', theme:'violet', motifs:['🥚', '🐰', '🌷', '🐣', '🥚'],
+                      fx:{ kind:'down', items:['🥚', '🌷', '🐣', '🌼'], count:16, size:[2.4, 4], speed:[14, 26] } },
+  'fete-travail':   { label:'Fête du travail', icon:'muguet', theme:'vert', motifs:['muguet', 'muguet', '🌿', 'muguet', '🌿'],
+                      fx:{ kind:'down', items:['muguet'], count:16, size:[3, 5], speed:[14, 24] } },
+  '14-juillet':     { label:'14 juillet', icon:'🎆', theme:'bleu', motifs:['🎆', '🎇', '✨', '🎆', '🎇'],
+                      fx:{ kind:'confetti', colors:['#0055a4', '#ffffff', '#ef4135'], count:60, speed:[6, 12] } },
+  halloween:        { label:'Halloween', icon:'🎃', theme:'orange', motifs:['🎃', '🦇', '👻', '🕸️', '🦇'],
+                      fx:{ kind:'across', items:['🦇', '🦇', '🦇', '👻'], count:12, size:[2.4, 4.2], speed:[12, 22] } },
+};
+const muguetImg = h => `<img src="${MUGUET_URL}" alt="" style="height:${h};vertical-align:-.2em">`;
+function ambIcon(k) {
+  const icon = AMBIANCES[k]?.icon;
+  return !icon ? '' : icon === 'muguet' ? muguetImg('1.1em') : icon;
+}
+// Ambiance proposée à la création, selon la période
+function seasonalAmbiance(d = new Date()) {
+  const md = (d.getMonth() + 1) * 100 + d.getDate();
+  if (md >= 1201 && md <= 1226) return 'noel';
+  if (md >= 1227 || md <= 107) return 'nouvel-an';
+  if (md >= 207 && md <= 214) return 'saint-valentin';
+  if (md >= 320 && md <= 425) return 'paques';   // Pâques tombe entre le 22 mars et le 25 avril
+  if (md >= 426 && md <= 501) return 'fete-travail';
+  if (md >= 701 && md <= 714) return '14-juillet';
+  if (md >= 1015 && md <= 1031) return 'halloween';
+  return 'aucune';
+}
+// Motifs de fond : quelques éléments très pâles, répétés
+function motifsUrl(k) {
+  const motifs = AMBIANCES[k]?.motifs;
+  if (!motifs) return 'none';
+  const items = [[18, 40], [140, 70], [70, 150], [190, 190], [110, 245]].map(([x, y], i) => motifs[i] === 'muguet'
+    ? `<g transform="translate(${x} ${y - 34}) scale(.75)">${MUGUET}</g>` : `<text x="${x}" y="${y}" font-size="30">${motifs[i]}</text>`).join('');
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='260' height='270'><g opacity='.1'>${items}</g></svg>`)}")`;
+}
+// Animation de l'écran salle (neige, confettis, cœurs, chauves-souris…), recréée seulement si l'ambiance change
+let fxFor = null;
+function updateFx(k) {
+  const fx = k ? AMBIANCES[k]?.fx : null;
+  const key = fx ? k : null;
+  if (key === fxFor) return;
+  fxFor = key;
+  const el = document.getElementById('fx');
+  if (!fx) { el.innerHTML = ''; return; }
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  el.innerHTML = Array.from({ length:fx.count }, (_, i) => {
+    const dur = rnd(...fx.speed).toFixed(1), timing = `animation-duration:${dur}s;animation-delay:-${rnd(0, dur).toFixed(1)}s`;
+    if (fx.kind === 'confetti') return `<span class="confetti" style="left:${rnd(0, 100)}%;background:${fx.colors[i % fx.colors.length]};
+      --dx:${rnd(-10, 10)}vw;--rot:${rnd(-720, 720)}deg;${timing}"></span>`;
+    const item = fx.items[i % fx.items.length];
+    const pos = fx.kind === 'across' ? `top:${rnd(5, 85)}%;--dy:${rnd(-15, 15)}vh` : `left:${rnd(0, 100)}%;--dx:${rnd(-8, 8)}vw;--rot:${rnd(-180, 180)}deg`;
+    return `<span class="${fx.kind}" style="${pos};font-size:${rnd(...fx.size).toFixed(1)}vh;opacity:${rnd(.45, .9).toFixed(2)};${timing}">${
+      item === 'muguet' ? muguetImg('1em') : item}</span>`;
+  }).join('');
+}
+
 function applyTheme() {
-  const theme = screenEvent()?.theme ?? 'vert';
+  const ev = screenEvent();
+  const theme = ev?.theme ?? 'vert', ambiance = ev?.ambiance ?? 'aucune';
   document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.ambiance = ambiance;
+  document.documentElement.style.setProperty('--motifs', motifsUrl(ambiance));
   document.querySelector('meta[name=theme-color]').content = THEMES[theme] ?? THEMES.vert;
+  updateFx(screen === 'salle' && !sheetView ? ambiance : null);
 }
 
 // Événement de l'écran courant (l'accueil n'en a pas)
@@ -499,7 +590,7 @@ function renderHeader(ev) {
   const logo = '<img class="logo" src="icons/icon.svg" alt="" width="32" height="32">';
   document.getElementById('htitle').innerHTML = !ev ? `${logo}<span class="htext">Score Belote</span>`
     : `<button class="hback" onclick="goHome()" aria-label="Retour aux événements" title="Événements">←</button>
-      <span class="htext">${esc(ev.name)}${screen === 'prepare' ? ' <small class="muted">· préparation</small>' : ''}</span>
+      <span class="htext">${esc(ev.name)} ${ambIcon(ev.ambiance)}${screen === 'prepare' ? ' <small class="muted">· préparation</small>' : ''}</span>
       ${isClosed(ev) ? '<span class="badge">🔒 Clos</span>' : ''}`;
 }
 // Écran vide : explication et bouton vers l'étape suivante
@@ -916,7 +1007,7 @@ function viewSalle(ev) {
   const final = eventGames(ev).find(g => g.stage === 'ko' && g.ko === 2 && !isPending(g));
   const champion = final && teamOf(final.sa > final.sb ? final.teamA : final.teamB);
   return `<button class="salle-close no-print" onclick="goHome()" aria-label="Fermer l'écran salle" title="Fermer (Échap)">✕</button>
-  <div class="tv"><div class="tv-head"><div><div class="tv-title">${esc(ev.name)}</div>
+  <div class="tv"><div class="tv-head"><div><div class="tv-title">${esc(ev.name)} ${ambIcon(ev.ambiance)}</div>
       <div class="tv-meta">${[round ? `Tour ${round}` : '', `${played} partie${played > 1 ? 's' : ''} jouée${played > 1 ? 's' : ''}`,
         isClosed(ev) ? 'Événement clos' : ''].filter(Boolean).join(' · ')}</div></div>
       <div class="tv-clock" id="tv-clock">${tvClock()}</div>
@@ -980,7 +1071,7 @@ function viewResults(ev) {
   const deals = dealStatsTable(ev, eventGames(ev));
   return `<div class="toolbar no-print"><button class="link" style="padding:0" onclick="history.length > 1 ? history.back() : goHome()">← Retour</button>
       <button class="btn" onclick="window.print()">Imprimer / Enregistrer en PDF</button></div>
-    <h1 class="print-title">${esc(ev.name)}</h1>
+    <h1 class="print-title">${esc(ev.name)} ${ambIcon(ev.ambiance)}</h1>
     <p class="muted" style="margin-top:0">${kind} · ${fmtDate(ev.createdAt)} · ${status} · ${games.length} partie${games.length > 1 ? 's' : ''} jouée${games.length > 1 ? 's' : ''}
       ${ev.entry === 'deals' ? ` · ${ev.count === 'points' ? 'enchère + points faits' : 'enchère seule'}` : ''} · imprimé le ${fmtDate(Date.now())}</p>
     ${ev.groups ? bracketCard(ev) + groupCards(ev) : ''}
@@ -1553,7 +1644,7 @@ function viewHome() {
     // Toucher l'événement ouvre son écran de jeu ; la préparation et la gestion sont en dessous
     return `<div class="evrow">
       <button class="evmain" onclick="openEvent('${e.id}')" aria-label="Ouvrir ${esc(e.name)}">
-        <b>${esc(e.name)}</b> <span class="badge">${kind}</span>${isClosed(e) ? ' <span class="badge">🔒 Clos</span>' : ''}<br>
+        <b>${esc(e.name)}</b> ${ambIcon(e.ambiance)} <span class="badge">${kind}</span>${isClosed(e) ? ' <span class="badge">🔒 Clos</span>' : ''}<br>
         <span class="muted">${fmtDate(e.createdAt)} · ${played}${todo ? ` · ${todo} à jouer` : ''}</span></button>
       <div class="evactions">
         <button class="link" onclick="location.hash='salle/${e.id}'">Écran salle</button>
@@ -1586,7 +1677,8 @@ function viewHome() {
 }
 // Paramètres de partie de l'événement en préparation (brouillon jusqu'à l'enregistrement)
 let settingsDraft = null;
-const settingsOf = e => ({ entry:e.entry, endType:e.endType, endValue:String(e.endValue), count:e.count, rounding:e.rounding, theme:e.theme });
+const settingsOf = e => ({ entry:e.entry, endType:e.endType, endValue:String(e.endValue), count:e.count, rounding:e.rounding,
+  theme:e.theme, ambiance:e.ambiance });
 const settingsDirty = e => !!settingsDraft && JSON.stringify(settingsDraft) !== JSON.stringify(settingsOf(e));
 function settingsPanel(e) {
   const s = settingsDraft ??= settingsOf(e);
@@ -1595,7 +1687,7 @@ function settingsPanel(e) {
     `<button type="button" class="${s[key] === v ? 'on' : ''}" onclick="settingsDraft.${key}=${JSON.stringify(v).replace(/"/g, "'")};${key === 'endType' ? `settingsDraft.endValue='${v === 'rounds' ? 8 : 1000}';` : ''}render()">${label}</button>`).join('')}</div>`;
   const locked = isClosed(e);
   return `<div class="settings">${intro}
-    ${locked ? '<p class="muted" style="margin-top:0">Événement clos : seules les couleurs sont modifiables.</p>' : ''}
+    ${locked ? '<p class="muted" style="margin-top:0">Événement clos : seules l\'ambiance et les couleurs sont modifiables.</p>' : ''}
     <div class="field"><span>Saisie des scores</span>${seg('entry', [['total', 'Score final'], ['deals', 'Donne par donne']])}</div>
     ${s.entry === 'deals' ? `
     <div class="field"><span>Fin de partie</span>${seg('endType', [['points', 'En points'], ['rounds', 'En nombre de donnes']])}</div>
@@ -1608,6 +1700,9 @@ function settingsPanel(e) {
       Coinche ×2, surcoinche ×4${s.count === 'points' ? ' ; belote +20' : ''}.</p>` : ''}
     <label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" ${s.rounding ? 'checked' : ''}
       onchange="settingsDraft.rounding=this.checked">Arrondir les scores à la dizaine</label>
+    <div class="field"><span>Ambiance</span><div class="amb-grid">${Object.entries(AMBIANCES).map(([k, a]) =>
+      `<button type="button" class="${s.ambiance === k ? 'on' : ''}" onclick="settingsDraft.ambiance='${k}';${a.theme ? `settingsDraft.theme='${a.theme}';` : ''}render()">${ambIcon(k)} ${a.label}</button>`).join('')}</div>
+      <p class="muted" style="margin:6px 0 0">Décor et couleurs de l'événement ; sur l'écran salle, une animation (neige, confettis…).</p></div>
     <div class="field"><span>Couleurs</span><div class="row" style="justify-content:flex-start;gap:10px">${Object.entries(THEMES).map(([k, c]) =>
       `<button type="button" class="swatch ${s.theme === k ? 'on' : ''}" style="background:${c}" aria-label="${k}" title="${k}"
         onclick="settingsDraft.theme='${k}';render()"></button>`).join('')}</div></div>
@@ -1617,7 +1712,7 @@ function saveSettings(id) {
   const s = settingsDraft;
   const e = state.events.find(x => x.id === id);
   // Événement clos : on n'envoie que les couleurs
-  const body = isClosed(e) ? { theme:s.theme } : { ...s, endValue:Number(s.endValue) };
+  const body = isClosed(e) ? { theme:s.theme, ambiance:s.ambiance } : { ...s, endValue:Number(s.endValue) };
   return act(async () => {
     await api('PATCH', 'events/' + id, { settings:body });
     settingsDraft = null;
@@ -1649,7 +1744,8 @@ function addEvent(e) {
   if (!v) return;
   const mode = document.getElementById('emode').value;
   act(async () => {
-    const { created } = await api('POST', 'events', { name:v, mode });
+    const ambiance = seasonalAmbiance();   // proposée selon la période, modifiable dans les paramètres
+    const { created } = await api('POST', 'events', { name:v, mode, ambiance, theme:AMBIANCES[ambiance].theme ?? 'vert' });
     openPrepare(created);   // préparation : paramètres, puis joueurs, puis parties
   }, 'Événement créé : réglez ses paramètres et ses joueurs');
 }
