@@ -1540,7 +1540,9 @@ function viewPlayers(ev) {
   const others = sortedPlayers().filter(p => !inRoster.has(p.id));
   const list = roster.map(p => `<div class="game"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}</button>
     <div class="actions"><button class="link" onclick="renamePlayer('${p.id}')">Renommer</button>
-    ${isClosed(ev) ? '' : `<button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div></div>`).join('');
+    ${isClosed(ev) ? '' : `<button class="link" onclick="openReplace('${p.id}')">Remplacer</button>
+      <button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div></div>
+    ${replaceDraft?.id === p.id && !isClosed(ev) ? replaceForm(ev, p, others) : ''}`).join('');
   if (isClosed(ev)) return (isTeamEvent(ev) ? viewTeams(ev) : '') + `<div class="card"><h2>Joueurs (${roster.length})</h2>${list || '<span class="muted">Aucun joueur.</span>'}</div>`;
   const otherList = others.map(p => {
     const orphan = !p.used;   // inscrit nulle part, sans partie ni équipe
@@ -1577,6 +1579,37 @@ function enrollPicked() {
   const ids = [...pickExisting];
   act(async () => { await api('POST', `events/${currentEvent().id}/players`, { ids }); pickExisting = new Set(); },
     `${ids.length} joueur${ids.length > 1 ? 's inscrits' : ' inscrit'} à l'événement`);
+}
+// Remplacer un joueur (remplaçant en cours de soirée, ou erreur de joueur)
+let replaceDraft = null;   // { id, name, scope }
+function openReplace(id) { replaceDraft = replaceDraft?.id === id ? null : { id, name:'', scope:'upcoming' }; render(); }
+function replaceForm(ev, p, others) {
+  const played = state.games.filter(g => g.eventId === ev.id && g.sa !== null && [...g.a, ...g.b].includes(p.id)).length;
+  const pending = state.games.filter(g => g.eventId === ev.id && g.sa === null && [...g.a, ...g.b].includes(p.id)).length;
+  const scope = (v, label, help) => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0">
+    <input type="radio" name="rscope" style="width:auto;margin-top:3px" ${replaceDraft.scope === v ? 'checked' : ''}
+      onchange="replaceDraft.scope='${v}'"><span>${label}<br><span class="muted">${help}</span></span></label>`;
+  return `<form class="card" style="margin:4px 0 10px" onsubmit="doReplace(event)">
+    <h3 style="margin:0 0 8px">Remplacer « ${esc(p.name)} » par…</h3>
+    <input id="rname" placeholder="Nom du remplaçant" aria-label="Nom du remplaçant" maxlength="40" autocomplete="off"
+      list="replace-players" value="${esc(replaceDraft.name)}" oninput="replaceDraft.name=this.value">
+    <datalist id="replace-players">${others.map(o => `<option value="${esc(o.name)}">`).join('')}</datalist>
+    <p class="muted" style="margin:4px 0 0">Un joueur existant ou un nouveau nom.</p>
+    ${played ? scope('upcoming', 'Pour la suite seulement',
+        (played > 1 ? `Les ${played} parties déjà jouées restent` : 'La partie déjà jouée reste') + ` à ${esc(p.name)}`
+        + (pending ? (pending > 1 ? ` ; les ${pending} parties à venir passent` : ' ; la partie à venir passe') + ' au remplaçant' : '') + '.')
+      + scope('all', 'Partout, y compris les parties jouées', 'Pour corriger une erreur de joueur : les résultats passent au remplaçant.') : ''}
+    <div class="row" style="margin-top:8px"><button class="btn">Remplacer</button>
+      <button type="button" class="ghost fit" onclick="replaceDraft=null;render()">Annuler</button></div></form>`;
+}
+function doReplace(e) {
+  e.preventDefault();
+  const { id, name:n, scope } = replaceDraft;
+  const v = n.trim();
+  if (!v) return toast('Indiquez le nom du remplaçant.', true);
+  const old = name(id);
+  act(async () => { await api('POST', `events/${currentEvent().id}/players/${id}/replace`, { name:v, scope }); replaceDraft = null; },
+    `« ${old} » remplacé par « ${v} »`);
 }
 function renamePlayer(id) {
   const old = name(id);

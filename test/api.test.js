@@ -462,6 +462,67 @@ test('joueurs par événement : création, réutilisation, ajout groupé, retrai
   assert.equal(data.roster.filter(r => r.eventId === e2).length, 0);
 });
 
+test('remplacer un joueur : pour la suite ou partout', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Soirée');
+  const enrol = name => api.call('POST', `/api/events/${ev}/players`, { name });
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E']) ({ data } = await enrol(n));
+  const id = n => data.players.find(p => p.name === n).id;
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map(id);
+  const done = (await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], sa: 100, sb: 50 })).data.games[0];
+  const live = (await api.call('POST', '/api/games', { eventId: ev, a: [a, c], b: [b, d] })).data.games.find(g => g.sa === null);
+  const replace = (pid, body) => api.call('POST', `/api/events/${ev}/players/${pid}/replace`, body);
+  const roster = () => data.roster.filter(r => r.eventId === ev).map(r => data.players.find(p => p.id === r.playerId).name).sort();
+  // Pour la suite : la partie jouée reste à A, la partie en cours passe à Fanny ; A reste inscrit
+  ({ data } = await replace(a, { name: 'Fanny' }));
+  const f = id('Fanny');
+  assert.deepEqual(data.games.find(g => g.id === done.id).a, [a, b]);
+  assert.deepEqual(data.games.find(g => g.id === live.id).a, [f, c]);
+  assert.deepEqual(roster(), ['A', 'B', 'C', 'D', 'E', 'Fanny']);
+  // Erreurs : déjà inscrit, même joueur, non inscrit, portée invalide, nom vide
+  assert.equal((await replace(b, { name: 'e' })).status, 409);
+  assert.equal((await replace(b, { id: b })).status, 400);
+  assert.equal((await replace('ffffffffff', { name: 'Zoé' })).status, 404);
+  assert.equal((await replace(b, { name: 'Zoé', scope: 'x' })).status, 400);
+  assert.equal((await replace(b, { name: ' ' })).status, 400);
+  // Partout : B quitte l'événement, ses résultats passent à Gaston (joueur existant réutilisé)
+  await api.addPlayer('Gaston');
+  ({ data } = await replace(b, { name: 'gaston', scope: 'all' }));
+  const g = id('Gaston');
+  assert.deepEqual(data.games.find(x => x.id === done.id).a, [a, g]);
+  assert.deepEqual(data.games.find(x => x.id === live.id).b, [g, d]);
+  assert.deepEqual(roster(), ['A', 'C', 'D', 'E', 'Fanny', 'Gaston']);
+  // Joueur sans partie : remplacé et retiré ; événement clos : refusé
+  ({ data } = await replace(id('E'), { name: 'Hugo' }));
+  assert.deepEqual(roster(), ['A', 'C', 'D', 'Fanny', 'Gaston', 'Hugo']);
+  await api.call('PATCH', `/api/games/${live.id}`, { sa: 80, sb: 60 });
+  assert.equal((await api.call('PATCH', `/api/events/${ev}`, { closed: true })).status, 200);
+  assert.equal((await replace(c, { name: 'Inès' })).status, 409);
+});
+
+test('remplacer un joueur : équipes et tours planifiés', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Soirée');
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { rounds: 2, players: data.players.map(p => p.id) }));
+  assert.equal(data.rests.length, 2);
+  const rester = data.rests[0].playerId;
+  ({ data } = await api.call('POST', `/api/events/${ev}/players/${rester}/replace`, { name: 'Zoé' }));
+  const z = data.players.find(p => p.name === 'Zoé').id;
+  assert.ok(data.rests.some(r => r.playerId === z) && !data.rests.some(r => r.playerId === rester));
+  assert.ok(!data.games.some(g => [...g.a, ...g.b].includes(rester)));
+  // Mode équipe : le joueur change dans l'équipe
+  const tev = (await api.call('POST', '/api/events', { name: 'Équipes', mode: 'team' })).data.created;
+  for (const n of ['A', 'B']) await api.call('POST', `/api/events/${tev}/players`, { name: n });
+  ({ data } = await api.call('GET', '/api/state'));
+  const [a, b] = ['A', 'B'].map(n => data.players.find(p => p.name === n).id);
+  ({ data } = await api.call('POST', `/api/events/${tev}/teams`, { name: 'Les As', players: [a, b] }));
+  ({ data } = await api.call('POST', `/api/events/${tev}/players/${a}/replace`, { name: 'Zoé' }));
+  assert.deepEqual(data.teams.find(t => t.eventId === tev).players, [z, b]);
+});
+
 test('équipes sans joueurs : un nom suffit, matchs et tournoi', async () => {
   const api = await start();
   const eventId = (await api.call('POST', '/api/events', { name: 'Coupe', mode: 'team' })).data.created;
