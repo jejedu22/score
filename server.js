@@ -604,6 +604,47 @@ function createApp(db, options = {}) {
       return getState();
     },
 
+    // Remplacer un joueur par un autre dans un événement.
+    // scope 'upcoming' : parties non terminées (en cours, tours planifiés), équipes et repos de ces
+    //   tours ; les résultats déjà joués restent à l'ancien joueur (remplaçant en cours de soirée).
+    // scope 'all' : toutes les parties de l'événement, y compris jouées (erreur de joueur).
+    'POST /api/events/:id/players/:player/replace': ({ params, body }) => {
+      const ev = assertOpen(getEvent(params.id));
+      const old = params.player;
+      const inEvent = id => !!db.prepare('SELECT 1 FROM event_players WHERE event_id = ? AND player_id = ?').get(ev.id, id);
+      if (!inEvent(old)) throw new HttpError(404, "Ce joueur n'est pas inscrit à cet événement.");
+      const scope = body.scope ?? 'upcoming';
+      if (!['upcoming', 'all'].includes(scope)) throw new HttpError(400, 'Portée invalide');
+      let by, created = null;
+      if (body.id !== undefined) {
+        if (!isId(body.id) || !playerName(body.id)) throw new HttpError(400, 'Joueur inconnu (supprimé depuis un autre appareil ?)');
+        by = body.id;
+      } else {
+        const name = cleanName(body.name);
+        if (!name) throw new HttpError(400, 'Nom du remplaçant requis');
+        by = db.prepare('SELECT id FROM players WHERE name = ? COLLATE NOCASE').get(name)?.id;
+        if (!by) created = { id: (by = uid()), name };
+      }
+      if (by === old) throw new HttpError(400, 'Choisissez un autre joueur.');
+      if (inEvent(by)) throw new HttpError(409, `« ${playerName(by)} » est déjà inscrit à cet événement.`);
+      const only = scope === 'all' ? '' : ' AND sa IS NULL';
+      transaction(() => {
+        if (created) db.prepare('INSERT INTO players (id, name, created_at) VALUES (?, ?, ?)').run(created.id, created.name, Date.now());
+        for (const c of ['a1', 'a2', 'b1', 'b2'])
+          db.prepare(`UPDATE games SET ${c} = ? WHERE event_id = ? AND ${c} = ?${only}`).run(by, ev.id, old);
+        for (const c of ['p1', 'p2']) db.prepare(`UPDATE teams SET ${c} = ? WHERE event_id = ? AND ${c} = ?`).run(by, ev.id, old);
+        db.prepare(`UPDATE rests SET player_id = ? WHERE event_id = ? AND player_id = ?` + (scope === 'all' ? ''
+          : ' AND round IN (SELECT round FROM games WHERE event_id = rests.event_id AND sa IS NULL AND round IS NOT NULL)')).run(by, ev.id, old);
+        enroll(ev.id, [by]);
+        // L'ancien joueur reste inscrit s'il garde des parties jouées (son classement en tient compte)
+        if (!db.prepare('SELECT 1 FROM games WHERE event_id = ? AND ? IN (a1, a2, b1, b2)').get(ev.id, old)) {
+          db.prepare('DELETE FROM rests WHERE event_id = ? AND player_id = ?').run(ev.id, old);
+          db.prepare('DELETE FROM event_players WHERE event_id = ? AND player_id = ?').run(ev.id, old);
+        }
+      });
+      return getState();
+    },
+
     'DELETE /api/events/:id/players/:player': ({ params }) => {
       const ev = assertOpen(getEvent(params.id));
       const pid = params.player;
@@ -795,6 +836,7 @@ function createApp(db, options = {}) {
     'POST /api/events/:id/plan', 'DELETE /api/events/:id/plan', 'POST /api/events/:id/teams', 'PATCH /api/teams/:id',
     'DELETE /api/teams/:id', 'POST /api/events/:id/tournament', 'POST /api/events/:id/tournament/final',
     'DELETE /api/events/:id/tournament', 'POST /api/events/:id/players', 'DELETE /api/events/:id/players/:player',
+    'POST /api/events/:id/players/:player/replace',
     'POST /api/players', 'PATCH /api/players/:id', 'DELETE /api/players/:id', 'PUT /api/games/:id/score']);
   for (const key of ADMIN_ROUTES) if (!routes[key]) throw new Error(`Route inconnue : ${key}`);
 

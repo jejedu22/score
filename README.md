@@ -100,3 +100,8 @@ période est proposée. Tout est dessiné dans l'application (emoji ou SVG), san
 possible même sur un événement clos. Le joueur garde son identité, ses parties et son historique ;
 s'il est inscrit à plusieurs événements, le nouveau nom s'applique partout.
 
+**Remplacer un joueur** : lien « Remplacer » (Préparer → Joueurs), par un joueur existant ou un nouveau nom.
+« Pour la suite seulement » : les parties déjà jouées restent à l'ancien joueur (qui garde son classement),
+les parties en cours ou planifiées, son équipe et ses tours de repos passent au remplaçant.
+« Partout » : corrige une erreur de joueur, toutes les parties de l'événement passent au remplaçant.
+
