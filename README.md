@@ -96,3 +96,7 @@ discrets, des couleurs proposées et, sur l'écran salle, une animation (neige, 
 chauves-souris…), coupée si l'appareil demande moins d'animations. À la création, l'ambiance de la
 période est proposée. Tout est dessiné dans l'application (emoji ou SVG), sans image téléchargée.
 
+**Renommer un joueur** : lien « Renommer » dans la liste des joueurs de l'événement (Préparer → Joueurs),
+possible même sur un événement clos. Le joueur garde son identité, ses parties et son historique ;
+s'il est inscrit à plusieurs événements, le nouveau nom s'applique partout.
+
