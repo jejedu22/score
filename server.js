@@ -252,7 +252,8 @@ function createApp(db, options = {}) {
     const args = scope ? [scope] : [];
     // used : le joueur apparaît quelque part (sinon il peut être supprimé définitivement)
     const players = db.prepare(`SELECT id, name, EXISTS (SELECT 1 FROM event_players WHERE player_id = p.id)
-      OR EXISTS (SELECT 1 FROM games WHERE p.id IN (a1, a2, b1, b2)) OR EXISTS (SELECT 1 FROM teams WHERE p.id IN (p1, p2)) AS used
+      OR EXISTS (SELECT 1 FROM games WHERE p.id IN (a1, a2, b1, b2)) OR EXISTS (SELECT 1 FROM teams WHERE p.id IN (p1, p2)) AS used,
+      (SELECT COUNT(*) FROM event_players WHERE player_id = p.id) AS events
       FROM players p ORDER BY created_at, rowid`).all().map(p => ({ ...p, used: !!p.used }));
     const games = db.prepare(`SELECT * FROM games${only} ORDER BY created_at, rowid`).all(...args)
       .map(g => ({ id: g.id, eventId: g.event_id, a: [g.a1, g.a2], b: [g.b1, g.b2], sa: g.sa, sb: g.sb,
@@ -626,6 +627,19 @@ function createApp(db, options = {}) {
       return getState();
     },
 
+    // Renommer un joueur : son identité est partagée, le nouveau nom vaut donc dans tous ses
+    // événements (y compris clos : corriger une faute ne change aucun résultat).
+    'PATCH /api/players/:id': ({ params, body }) => {
+      const player = db.prepare('SELECT id FROM players WHERE id = ?').get(params.id);
+      if (!player) throw new HttpError(404, 'Joueur introuvable');
+      const name = cleanName(body.name);
+      if (!name) throw new HttpError(400, 'Nom requis');
+      if (db.prepare('SELECT 1 FROM players WHERE name = ? COLLATE NOCASE AND id != ?').get(name, player.id))
+        throw new HttpError(409, `« ${name} » existe déjà.`);
+      db.prepare('UPDATE players SET name = ? WHERE id = ?').run(name, player.id);
+      return getState();
+    },
+
     'DELETE /api/players/:id': ({ params }) => {
       const used = db.prepare('SELECT 1 FROM games WHERE ? IN (a1, a2, b1, b2) LIMIT 1').get(params.id);
       if (used) throw new HttpError(409, "Ce joueur a des parties enregistrées dans un événement : supprimez-les d'abord.");
@@ -781,7 +795,7 @@ function createApp(db, options = {}) {
     'POST /api/events/:id/plan', 'DELETE /api/events/:id/plan', 'POST /api/events/:id/teams', 'PATCH /api/teams/:id',
     'DELETE /api/teams/:id', 'POST /api/events/:id/tournament', 'POST /api/events/:id/tournament/final',
     'DELETE /api/events/:id/tournament', 'POST /api/events/:id/players', 'DELETE /api/events/:id/players/:player',
-    'POST /api/players', 'DELETE /api/players/:id', 'PUT /api/games/:id/score']);
+    'POST /api/players', 'PATCH /api/players/:id', 'DELETE /api/players/:id', 'PUT /api/games/:id/score']);
   for (const key of ADMIN_ROUTES) if (!routes[key]) throw new Error(`Route inconnue : ${key}`);
 
   // Adresse du client (derrière Traefik : première adresse de X-Forwarded-For)

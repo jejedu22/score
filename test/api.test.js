@@ -445,6 +445,18 @@ test('joueurs par événement : création, réutilisation, ajout groupé, retrai
   ({ data } = await api.call('DELETE', `/api/events/${e2}/players/${bob}`));
   assert.deepEqual(roster(data, e2), ['Alice']);
   assert.equal(data.players.length, 4);                                            // le joueur existe toujours
+  // Renommer : le joueur garde son identité (inscriptions, parties) dans tous ses événements
+  assert.equal(data.players.find(p => p.id === alice).events, 2);
+  ({ data } = await api.call('PATCH', `/api/players/${alice}`, { name: '  Alice  Durand ' }));
+  assert.deepEqual(roster(data, e1), ['Alice Durand', 'Bob', 'Chloé', 'David']);
+  assert.deepEqual(roster(data, e2), ['Alice Durand']);
+  assert.equal(data.games[0].a[0], alice);
+  assert.equal((await api.call('PATCH', `/api/players/${alice}`, { name: 'bob' })).status, 409);
+  assert.equal((await api.call('PATCH', `/api/players/${alice}`, { name: ' ' })).status, 400);
+  assert.equal((await api.call('PATCH', '/api/players/ffffffffff', { name: 'X' })).status, 404);
+  assert.equal((await api.call('PATCH', `/api/players/${alice}`, { name: 'alice durand' })).status, 200);   // casse seule
+  await api.call('PATCH', `/api/events/${e1}`, { closed: true });
+  assert.equal((await api.call('PATCH', `/api/players/${bob}`, { name: 'Robert' })).status, 200);         // même clos
   // Supprimer un événement retire ses inscriptions
   ({ data } = await api.call('DELETE', `/api/events/${e2}`));
   assert.equal(data.roster.filter(r => r.eventId === e2).length, 0);
@@ -488,6 +500,7 @@ test('code organisateur : gestion protégée, saisie des scores ouverte, essais 
   const eventId = (await call('POST', '/api/events', { name: 'Soirée' }, admin)).data.created;
   const enrol = name => call('POST', `/api/events/${eventId}/players`, { name }, admin);
   assert.equal((await call('POST', `/api/events/${eventId}/players`, { name: 'Alice' })).status, 401);
+  assert.equal((await call('PATCH', '/api/players/x', { name: 'Zoé' })).status, 401);
   for (const n of ['Alice', 'Bob', 'Chloé', 'David']) await enrol(n);
   const ids = (await call('GET', '/api/state')).data.players.map(p => p.id);
   // Joueurs : lancer une partie, saisir donnes et score, annuler une partie en cours : ouvert

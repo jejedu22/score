@@ -1539,7 +1539,8 @@ function viewPlayers(ev) {
   const inRoster = new Set(roster.map(p => p.id));
   const others = sortedPlayers().filter(p => !inRoster.has(p.id));
   const list = roster.map(p => `<div class="game"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}</button>
-    ${isClosed(ev) ? '' : `<button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div>`).join('');
+    <div class="actions"><button class="link" onclick="renamePlayer('${p.id}')">Renommer</button>
+    ${isClosed(ev) ? '' : `<button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div></div>`).join('');
   if (isClosed(ev)) return (isTeamEvent(ev) ? viewTeams(ev) : '') + `<div class="card"><h2>Joueurs (${roster.length})</h2>${list || '<span class="muted">Aucun joueur.</span>'}</div>`;
   const otherList = others.map(p => {
     const orphan = !p.used;   // inscrit nulle part, sans partie ni équipe
@@ -1576,6 +1577,12 @@ function enrollPicked() {
   const ids = [...pickExisting];
   act(async () => { await api('POST', `events/${currentEvent().id}/players`, { ids }); pickExisting = new Set(); },
     `${ids.length} joueur${ids.length > 1 ? 's inscrits' : ' inscrit'} à l'événement`);
+}
+function renamePlayer(id) {
+  const old = name(id);
+  const shared = (state.players.find(p => p.id === id)?.events ?? 0) > 1;
+  const v = prompt(`Nouveau nom de « ${old} » :` + (shared ? "\n(Ce joueur est aussi inscrit à d'autres événements : le nom changera partout, son historique est conservé.)" : ''), old);
+  if (v && v.trim() && v.trim() !== old) act(() => api('PATCH', 'players/' + id, { name:v.trim() }), `« ${old} » renommé en « ${v.trim()} »`);
 }
 function unenroll(id) { act(() => api('DELETE', `events/${currentEvent().id}/players/${id}`), `« ${name(id)} » retiré de l'événement`); }
 function delPlayer(id) {
