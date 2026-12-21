@@ -576,6 +576,45 @@ test('planification : tables de 5 au lieu du repos', async () => {
   assert.ok(data.games.every(g => !g.x));
 });
 
+test('modifier une partie enregistrée : joueurs et score', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Soirée');
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E', 'F']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const [a, b, c, d, e, f] = ['A', 'B', 'C', 'D', 'E', 'F'].map(n => data.players.find(p => p.name === n).id);
+  const g = (await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], sa: 100, sb: 50 })).data.games[0];
+  const put = body => api.call('PUT', `/api/games/${g.id}/score`, body);
+  // Joueurs et score ensemble
+  ({ data } = await put({ a: [a, e], b: [c, d], sa: 90, sb: 60, from: [100, 50], fromPlayers: [a, b, c, d] }));
+  assert.deepEqual([data.games[0].a, data.games[0].sa, data.games[0].sb], [[a, e], 90, 60]);
+  // Version périmée, doublon, joueur inconnu
+  assert.equal((await put({ a: [a, f], b: [c, d], sa: 90, sb: 60, from: [90, 60], fromPlayers: [a, b, c, d] })).status, 409);
+  assert.equal((await put({ a: [a, a], b: [c, d], sa: 90, sb: 60, from: [90, 60], fromPlayers: [a, e, c, d] })).status, 400);
+  assert.equal((await put({ a: [a, 'ffffffffff'], b: [c, d], sa: 90, sb: 60, from: [90, 60], fromPlayers: [a, e, c, d] })).status, 400);
+  // Score seul : inchangé pour les joueurs
+  ({ data } = await put({ sa: 80, sb: 70, from: [90, 60] }));
+  assert.deepEqual([data.games[0].a, data.games[0].sa], [[a, e], 80]);
+  // Table de 5 terminée : on change un joueur, son total suit la place
+  await api.call('PATCH', `/api/events/${ev}`, { settings: { entry: 'deals', endType: 'rounds', endValue: 5, count: 'contract' } });
+  const five = (await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], x: e })).data.games.find(x => x.x);
+  for (let i = 0; i < 5; i++) ({ data } = await api.call('POST', `/api/games/${five.id}/deals`, { idx: i, taker: 'a', contract: 80 + 10 * i, made: true }));
+  const before = data.games.find(x => x.id === five.id).scores;
+  const putFive = body => api.call('PUT', `/api/games/${five.id}/score`, body);
+  assert.equal((await putFive({ sa: 1, sb: 2, from: [0, 0] })).status, 400);       // pas de score direct à 5
+  ({ data } = await putFive({ a: [a, b], b: [c, f], x: e, fromPlayers: [a, b, c, d, e] }));
+  const after = data.games.find(x => x.id === five.id);
+  assert.equal(after.b[1], f);
+  assert.equal(after.scores[f], before[d]);
+  assert.ok(!(d in after.scores));
+  // Événement en équipes : joueurs non modifiables ici
+  const tev = (await api.call('POST', '/api/events', { name: 'Équipes', mode: 'team' })).data.created;
+  await api.call('POST', `/api/events/${tev}/teams`, { name: 'T1' });
+  ({ data } = await api.call('POST', `/api/events/${tev}/teams`, { name: 'T2' }));
+  const [t1, t2] = data.teams.filter(t => t.eventId === tev).map(t => t.id);
+  const tg = (await api.call('POST', '/api/games', { eventId: tev, teamA: t1, teamB: t2, sa: 100, sb: 50 })).data.games.find(x => x.eventId === tev);
+  assert.equal((await api.call('PUT', `/api/games/${tg.id}/score`, { a: [a, b], b: [c, d], sa: 100, sb: 40, from: [100, 50], fromPlayers: [null, null, null, null] })).status, 400);
+});
+
 test('équipes sans joueurs : un nom suffit, matchs et tournoi', async () => {
   const api = await start();
   const eventId = (await api.call('POST', '/api/events', { name: 'Coupe', mode: 'team' })).data.created;
