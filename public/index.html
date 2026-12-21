@@ -280,7 +280,7 @@ function sortRanking(key) {
   try { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); } catch {}
   render();
 }
-let draft = { a1:'', a2:'', b1:'', b2:'', ta:'', tb:'', sa:'', sb:'', err:'' };
+let draft = { a1:'', a2:'', b1:'', b2:'', x:'', ta:'', tb:'', sa:'', sb:'', err:'' };
 // Scores en cours de saisie pour les matchs en cours, par id (survivent aux rafraîchissements)
 let scoreDraft = {};
 // Corrections de parties validées en cours d'édition, par id : { sa, sb, from:[sa, sb], err }
@@ -393,7 +393,7 @@ function currentEvent() {
 function selectEvent(id) {
   eventId = id;
   try { localStorage.setItem(EVENT_KEY, id); } catch {}
-  draft = { a1:'', a2:'', b1:'', b2:'', ta:'', tb:'', sa:'', sb:'', err:'' };
+  draft = { a1:'', a2:'', b1:'', b2:'', x:'', ta:'', tb:'', sa:'', sb:'', err:'' };
   // Sélections propres à l'événement précédent
   pickExisting = new Set();
   planDraft.players = null;
@@ -445,9 +445,48 @@ function side(g, k) {
 }
 const fmtDate = t => new Date(t).toLocaleDateString('fr-FR', { day:'numeric', month:'short', year:'numeric' });
 
+// --- Table de 5 : à chaque donne, 4 joueurs jouent (2 contre 2) et le 5e passe ; les partenaires tournent ---
+const isFive = g => !!g?.x;
+const fiveIds = g => [...g.a, ...g.b, g.x];
+const gamePlayers = g => [...g.a, ...g.b, g.x].filter(Boolean);
+const fiveSeatsOf = (g, idx) => Coinche.fiveSeats(fiveIds(g), idx);
+// Camp d'une donne : à une table de 5, les joueurs de ce camp pour cette donne
+const dealSide = (g, k, idx) => (isFive(g) ? teamNames(fiveSeatsOf(g, idx)[k]) : side(g, k));
+// Totaux individuels (points ramenés) : définitifs une fois la partie terminée, sinon en direct
+function fiveScores(g) {
+  if (g.scores) return g.scores;
+  const ev = state.events.find(e => e.id === g.eventId);
+  const t = Coinche.fiveTotals(fiveIds(g), gameDeals(g), !!ev?.rounding);
+  return Object.fromEntries(Object.entries(t).map(([id, v]) => [id, v.score]));
+}
+function fiveRanked(g) {
+  const sc = fiveScores(g), win = isPending(g) ? [] : Coinche.fiveWinners(sc);
+  return fiveIds(g).map(id => ({ id, name:name(id), pts:sc[id] ?? 0, win:win.includes(id) }))
+    .sort((x, y) => y.pts - x.pts || byName(x, y));
+}
+// Résumé d'une table de 5 : joueurs classés avec leurs points (vainqueurs en gras), ou leurs noms avant la 1re donne
+function fiveLine(g, sep = ' · ') {
+  if (isPending(g) && !gameDeals(g).length) return esc(fiveIds(g).map(name).join(', ')) + ' <span class="muted">(table de 5)</span>';
+  return fiveRanked(g).map(p => `<span class="${p.win ? 'win' : ''}">${esc(p.name)} <b>${p.pts}</b></span>`).join(sep);
+}
+// Fin de partie à 5 : nombre de donnes ramené au multiple de 5
+const fiveGoal = (ev, n) => (ev.endType === 'points' ? `objectif ${ev.endValue} pts (en fin de tour de 5 donnes)`
+  : `donne ${Math.min(n + 1, Coinche.fiveRounds(ev.endValue))} sur ${Coinche.fiveRounds(ev.endValue)}`);
+// Affiche une partie en une ligne : « A & B contre C & D » ou les 5 joueurs d'une table de 5
+const versus = g => (isFive(g) ? fiveLine(g) : `${side(g, 'a')} <span class="muted">contre</span> ${side(g, 'b')}`);
+
 function stats(games) {   // parties terminées uniquement
   const s = Object.fromEntries(state.players.map(p => [p.id, { id:p.id, name:p.name, pts:0, games:0, wins:0 }]));
   for (const g of games) {
+    if (isFive(g)) {   // table de 5 : points ramenés de chacun, victoire pour les 2 meilleurs
+      const sc = g.scores ?? {}, win = Coinche.fiveWinners(sc);
+      for (const id of fiveIds(g)) {
+        if (!s[id]) continue;
+        s[id].pts += sc[id] ?? 0; s[id].games++;
+        if (win.includes(id)) s[id].wins++;
+      }
+      continue;
+    }
     for (const [team, mine, theirs] of [[g.a, g.sa, g.sb], [g.b, g.sb, g.sa]]) {
       for (const id of team) {
         if (!s[id]) continue;
@@ -669,7 +708,7 @@ function viewRanking() {
   const games = finishedGames(ev);
   const pending = pendingGames(ev);
   const live = pending.length ? `<div class="card"><h2>En cours (${pending.length})</h2>${pending.map(g => `<div class="game clickable" onclick="openSheet('${g.id}')">
-      <div>${side(g, 'a')}<br>${side(g, 'b')}</div>${liveScore(g)}<span class="tag">${tableLabel(g)}</span></div>`).join('')}</div>` : '';
+      ${isFive(g) ? `<div>${fiveLine(g, '<br>')}</div>` : `<div>${side(g, 'a')}<br>${side(g, 'b')}</div>${liveScore(g)}`}<span class="tag">${tableLabel(g)}</span></div>`).join('')}</div>` : '';
   let main = '';
   if (isTeamEvent(ev)) {
     if (ev.groups) main += bracketCard(ev) + groupCards(ev);
@@ -685,12 +724,12 @@ function viewRanking() {
     isClosed(ev) ? '' : pending.length ? 'Voir les parties en cours' : 'Lancer une partie', goTab('partie'));
   const history = [...games].reverse().map(g => fix[g.id] ? fixRow(g) : `<div class="game">
       <div>${g.stage ? `<span class="muted" style="font-size:13px">${tableLabel(g)}</span><br>` : ''}
-      <span class="${g.sa > g.sb ? 'win' : ''}">${side(g, 'a')} <b>${g.sa}</b></span><br>
-      <span class="${g.sb > g.sa ? 'win' : ''}">${side(g, 'b')} <b>${g.sb}</b></span>
+      ${isFive(g) ? `<span class="muted" style="font-size:13px">Table de 5</span><br>${fiveLine(g, '<br>')}` : `<span class="${g.sa > g.sb ? 'win' : ''}">${side(g, 'a')} <b>${g.sa}</b></span><br>
+      <span class="${g.sb > g.sa ? 'win' : ''}">${side(g, 'b')} <b>${g.sb}</b></span>`}
       ${gameDeals(g).length ? `<br><span class="muted" style="font-size:13px">${gameDeals(g).length} donnes ·</span>
         <button class="link" style="padding:0;font-size:13px" onclick="openSheet('${g.id}')">feuille de points</button>` : ''}</div>
       ${isClosed(ev) || !isOrganizer() ? '' : `<div class="actions">
-      <button class="link" onclick="startFix('${g.id}')">Corriger</button>
+      ${isFive(g) ? '' : `<button class="link" onclick="startFix('${g.id}')">Corriger</button>`}
       ${g.stage ? '' : `<button class="ghost" onclick="delGame('${g.id}')">Supprimer</button>`}</div>`}</div>`).join('');
   const deals = dealStatsTable(ev, eventGames(ev));   // donnes des parties terminées et en cours
   return closedBanner(ev) + live + main
@@ -700,7 +739,7 @@ function viewRanking() {
 }
 
 function select(field, label, atTable) {
-  const taken = ['a1','a2','b1','b2'].filter(f => f !== field).map(f => draft[f]);
+  const taken = ['a1','a2','b1','b2','x'].filter(f => f !== field).map(f => draft[f]);
   const opts = rosterPlayers(currentEvent()).map(p => {
     const t = atTable[p.id];
     return `<option value="${p.id}" ${draft[field] === p.id ? 'selected' : ''} ${taken.includes(p.id) || t ? 'disabled' : ''}>${esc(p.name)}${t ? ` (table ${t})` : ''}</option>`;
@@ -730,18 +769,19 @@ function viewGame() {
   if (roster.length < 4) return header + emptyState(`Il faut au moins 4 joueurs inscrits pour jouer
     (${roster.length ? `${roster.length} pour l'instant` : 'aucun pour l\'instant'}). Les joueurs s'inscrivent en préparant l'événement (← puis « Préparer »).`);
   const atTable = {};
-  for (const g of pending) for (const id of [...g.a, ...g.b]) atTable[id] = g.table;
+  for (const g of pending) for (const id of gamePlayers(g)) atTable[id] = g.table;
   const free = roster.filter(p => !atTable[p.id]).length;
   const form = free < 4
     ? `<div class="card muted">Moins de 4 joueurs libres : terminez une partie pour en libérer, ou inscrivez d'autres joueurs.</div>`
     : `<div class="card"><h2>Nouvelle partie</h2>
     <div class="grid2">
       <div class="team"><b>Équipe A</b>${select('a1','Joueur 1',atTable)}${select('a2','Joueur 2',atTable)}
-        <input type="number" inputmode="numeric" min="0" step="${scoreStep()}" placeholder="Points A" aria-label="Points équipe A" value="${draft.sa}" oninput="draft.sa=this.value" onchange="draft.sa=this.value=r10(this.value)"></div>
+        ${draft.x ? '' : `<input type="number" inputmode="numeric" min="0" step="${scoreStep()}" placeholder="Points A" aria-label="Points équipe A" value="${draft.sa}" oninput="draft.sa=this.value" onchange="draft.sa=this.value=r10(this.value)">`}</div>
       <div class="team"><b>Équipe B</b>${select('b1','Joueur 1',atTable)}${select('b2','Joueur 2',atTable)}
-        <input type="number" inputmode="numeric" min="0" step="${scoreStep()}" placeholder="Points B" aria-label="Points équipe B" value="${draft.sb}" oninput="draft.sb=this.value" onchange="draft.sb=this.value=r10(this.value)"></div>
+        ${draft.x ? '' : `<input type="number" inputmode="numeric" min="0" step="${scoreStep()}" placeholder="Points B" aria-label="Points équipe B" value="${draft.sb}" oninput="draft.sb=this.value" onchange="draft.sb=this.value=r10(this.value)">`}</div>
     </div>
-    <p class="muted">${scoreHelp()}</p>
+    ${free >= 5 || draft.x ? `<div class="team" style="margin-top:8px">${select('x', '5e joueur (table de 5, facultatif)', atTable)}</div>` : ''}
+    <p class="muted">${draft.x ? 'Table de 5 : à chaque donne, un joueur passe son tour et les partenaires tournent. La partie se suit sur sa feuille de points.' : scoreHelp()}</p>
     <div class="err">${esc(draft.err)}</div>
     <button class="btn" onclick="addGame()">Enregistrer</button></div>`;
   return header + viewUpcoming(ev, round) + (isOrganizer() ? viewPlanner(ev) : '') + form;
@@ -766,7 +806,7 @@ function totalScoreForm(g) {
 }
 function matchCards(pending, ev) {
   if (ev?.entry === 'deals') return pending.map(g => dealCard(g, ev)).join('');
-  return pending.map(g => `<div class="card match"><h2><span>${tableLabel(g)}</span>
+  return pending.map(g => isFive(g) ? dealCard(g, ev) : `<div class="card match"><h2><span>${tableLabel(g)}</span>
       ${g.stage ? '' : `<button class="ghost" onclick="cancelGame('${g.id}')">Annuler</button>`}</h2>
       ${totalScoreForm(g)}</div>`).join('');
 }
@@ -781,6 +821,12 @@ const sideShort = (g, k) => side(g, k);
 // Carte compacte dans l'onglet Parties : score en direct et accès à la feuille de points
 function dealCard(g, ev) {
   const deals = gameDeals(g);
+  if (isFive(g)) return `<div class="card match"><h2><span>${tableLabel(g)} · à 5</span>
+      ${g.stage ? '' : `<button class="ghost" onclick="cancelGame('${g.id}')">Annuler</button>`}</h2>
+    <p style="margin:0 0 6px">${fiveLine(g)}</p>
+    <p class="muted" style="margin:0 0 8px">${deals.length} donne${deals.length > 1 ? 's' : ''} · ${fiveGoal(ev, deals.length)}
+      · passe : ${esc(name(fiveSeatsOf(g, deals.length).out))}</p>
+    <button class="btn" style="width:100%" onclick="openSheet('${g.id}')">Feuille de points</button></div>`;
   const [sa, sb] = dealTotals(deals);
   const goal = ev.endType === 'points' ? `objectif ${ev.endValue} pts` : `donne ${Math.min(deals.length + 1, ev.endValue)} sur ${ev.endValue}`;
   return `<div class="card match"><h2><span>${tableLabel(g)}</span>
@@ -801,12 +847,15 @@ function dealForm(g, ev) {
   const seg = (key, options) => `<div class="seg">${options.map(([v, label]) =>
     `<button type="button" class="${String(d[key]) === String(v) ? 'on' : ''}" onclick="setDeal('${g.id}','${key}',${JSON.stringify(v).replace(/"/g, "'")})">${label}</button>`).join('')}</div>`;
   const withPoints = ev.count === 'points' && Number(d.contract) !== Coinche.CAPOT;
+  const sa = dealSide(g, 'a', deals.length), sb = dealSide(g, 'b', deals.length);
   return `<div class="card"><h2>Donne ${deals.length + 1}</h2>
-    <div class="field"><span>Preneur</span>${seg('taker', [['a', side(g, 'a')], ['b', side(g, 'b')]])}</div>
+    ${isFive(g) ? `<p style="margin:-4px 0 8px"><b>${sa}</b> <span class="muted">contre</span> <b>${sb}</b><br>
+      <span class="muted">${esc(name(fiveSeatsOf(g, deals.length).out))} passe son tour</span></p>` : ''}
+    <div class="field"><span>Preneur</span>${seg('taker', [['a', sa], ['b', sb]])}</div>
     <div class="field"><span>Contrat</span><select aria-label="Contrat" onchange="setDeal('${g.id}','contract',this.value)">
       <option value="">Choisir…</option>${Coinche.CONTRACTS.map(c => `<option value="${c}" ${String(d.contract) === String(c) ? 'selected' : ''}>${c === Coinche.CAPOT ? 'Capot (250)' : c}</option>`).join('')}</select></div>
     <div class="field"><span>Coinche</span>${seg('coinche', [[1, 'Non'], [2, 'Coinché ×2'], [4, 'Surcoinché ×4']])}</div>
-    ${ev.count === 'points' ? `<div class="field"><span>Belote-rebelote (+20)</span>${seg('belote', [['', 'Aucune'], ['a', side(g, 'a')], ['b', side(g, 'b')]])}</div>` : ''}
+    ${ev.count === 'points' ? `<div class="field"><span>Belote-rebelote (+20)</span>${seg('belote', [['', 'Aucune'], ['a', sa], ['b', sb]])}</div>` : ''}
     ${withPoints
       ? `<div class="field"><span>Points faits par le preneur (0 à 162, dix de der compris)</span>
         <input type="number" inputmode="numeric" min="0" max="162" value="${esc(d.points)}" aria-label="Points faits par le preneur"
@@ -878,7 +927,7 @@ let sheetQr = false;   // QR de la feuille affiché
 function dealStats(games, sideOf) {
   const s = {};
   const row = id => (s[id] ??= { id, taken:0, made:0, sum:0, n:0, capots:0, capotsMade:0, coinches:0, coinchesWon:0, sets:0 });
-  for (const g of games) for (const d of gameDeals(g)) for (const k of ['a', 'b']) for (const id of sideOf(g, k)) {
+  for (const g of games) for (const d of gameDeals(g)) for (const k of ['a', 'b']) for (const id of sideOf(g, k, d)) {
     const r = row(id), taker = d.taker === k;
     if (taker) {
       r.taken++;
@@ -889,7 +938,7 @@ function dealStats(games, sideOf) {
   }
   return s;
 }
-const playerSides = (g, k) => (k === 'a' ? g.a : g.b).filter(Boolean);
+const playerSides = (g, k, d) => (isFive(g) ? fiveSeatsOf(g, d.idx)[k] : (k === 'a' ? g.a : g.b).filter(Boolean));
 const teamSides = (g, k) => [k === 'a' ? g.teamA : g.teamB].filter(Boolean);
 const pct = (x, n) => (n ? `${Math.round(100 * x / n)} %` : '–');
 function dealStatsTable(ev, games) {
@@ -969,6 +1018,16 @@ function tvTable(ev, g) {
   const tableName = label.find(x => x.startsWith('Table')) ?? label[0];
   // Le tour en cours est déjà dans le titre du panneau
   const sub = label.filter(x => x !== tableName && x !== `Tour ${currentRound(ev)}`).join(' · ');
+  if (isFive(g)) {
+    const goal = ev.endType === 'rounds' ? Coinche.fiveRounds(ev.endValue) : null;
+    const lead = deals.length ? fiveRanked(g)[0].pts : 0;
+    const progress = !deals.length ? 0 : goal ? deals.length / goal : lead / ev.endValue;
+    return `<div class="tv-table"><div class="tv-table-head"><b>${tableName} · à 5</b><span>${sub}</span></div>
+      ${fiveRanked(g).map((p, i) => `<div class="tv-side ${deals.length && i < 2 ? 'lead' : ''}"><span>${esc(p.name)}</span><b>${deals.length ? p.pts : ''}</b></div>`).join('')}
+      <div class="tv-bar"><i style="width:${Math.min(100, Math.round(100 * progress))}%"></i></div>
+      <div class="tv-small">${deals.length} donne${deals.length > 1 ? 's' : ''} · ${goal ? `sur ${goal}` : `objectif ${ev.endValue} pts`}
+        · passe : ${esc(name(fiveSeatsOf(g, deals.length).out))}</div></div>`;
+  }
   const progress = !deals.length ? 0 : ev.endType === 'rounds' ? deals.length / ev.endValue : Math.max(a, b) / ev.endValue;
   const scored = deals.length > 0;
   return `<div class="tv-table"><div class="tv-table-head"><b>${tableName}</b><span>${sub}</span></div>
@@ -981,13 +1040,13 @@ function tvTable(ev, g) {
 function tvRightPages(ev) {
   const pending = pendingGames(ev), round = currentRound(ev);
   const next = eventGames(ev).filter(g => isPending(g) && g.round !== null && g.round === (round ?? 0) + 1);
-  const nextHtml = next.length ? `<h3>Tour suivant</h3>${next.slice(0, 6).map(g => `<div class="tv-line"><span>${side(g, 'a')}
-    <span class="muted">contre</span> ${side(g, 'b')}</span><span class="muted">Table ${g.table}</span></div>`).join('')}` : '';
+  const nextHtml = next.length ? `<h3>Tour suivant</h3>${next.slice(0, 6).map(g => `<div class="tv-line"><span>${versus(g)}</span>
+    <span class="muted">Table ${g.table}</span></div>`).join('')}` : '';
   if (pending.length) return [{ title:`En cours${round ? ` · tour ${round}` : ''}`,
     html:`<div class="tv-tables">${pending.map(g => tvTable(ev, g)).join('')}</div>${nextHtml}` }];
   // Entre deux tours, ou une fois tout joué : derniers résultats
   const last = finishedGames(ev).slice(-8).reverse();
-  return [{ title:'Derniers résultats', html:(last.length ? last.map(g => `<div class="tv-line">
+  return [{ title:'Derniers résultats', html:(last.length ? last.map(g => isFive(g) ? `<div class="tv-line"><span>${fiveLine(g).replace(/class="win"/g, 'class="w"')}</span></div>` : `<div class="tv-line">
     <span class="${g.sa > g.sb ? 'w' : ''}">${side(g, 'a')} ${g.sa}</span><span class="${g.sb > g.sa ? 'w' : ''}">${g.sb} ${side(g, 'b')}</span></div>`).join('')
     : '<p class="tv-empty">Les parties s\'afficheront ici.</p>') + nextHtml }];
 }
@@ -1066,8 +1125,9 @@ function viewResults(ev) {
   const games = finishedGames(ev);
   const kind = ev.groups ? 'Tournoi par équipes' : isTeamEvent(ev) ? 'Équipes fixes' : 'Individuel';
   const status = isClosed(ev) ? `clos le ${fmtDate(ev.closedAt)}` : 'en cours';
-  const history = games.map((g, i) => `<tr><td>${i + 1}</td><td style="text-align:left">${g.stage || g.round ? tableLabel(g) : ''}</td>
-    <td style="text-align:left">${side(g, 'a')}</td><td><b>${g.sa}</b> – <b>${g.sb}</b></td><td style="text-align:left">${side(g, 'b')}</td></tr>`).join('');
+  const history = games.map((g, i) => `<tr><td>${i + 1}</td><td style="text-align:left">${g.stage || g.round ? tableLabel(g) : ''}${isFive(g) ? ' (à 5)' : ''}</td>
+    ${isFive(g) ? `<td colspan="3" style="text-align:left">${fiveLine(g)}</td>`
+      : `<td style="text-align:left">${side(g, 'a')}</td><td><b>${g.sa}</b> – <b>${g.sb}</b></td><td style="text-align:left">${side(g, 'b')}</td>`}</tr>`).join('');
   const deals = dealStatsTable(ev, eventGames(ev));
   return `<div class="toolbar no-print"><button class="link" style="padding:0" onclick="history.length > 1 ? history.back() : goHome()">← Retour</button>
       <button class="btn" onclick="window.print()">Imprimer / Enregistrer en PDF</button></div>
@@ -1092,10 +1152,10 @@ function viewTable(ev, n) {
   const next = atTable.filter(isPending).sort((x, y) => (x.round ?? 0) - (y.round ?? 0))[0];
   return back + `<div class="card empty"><h2>Table ${n}</h2><p>Aucune partie en cours à cette table.
       ${isClosed(ev) ? 'L\'événement est clos.' : 'La prochaine partie s\'affichera ici automatiquement dès qu\'elle commencera.'}</p></div>`
-    + (next ? `<div class="card"><h2>Prochaine partie (${tableLabel(next)})</h2>${side(next, 'a')} <span class="muted">contre</span> ${side(next, 'b')}</div>` : '')
+    + (next ? `<div class="card"><h2>Prochaine partie (${tableLabel(next)})</h2>${versus(next)}</div>` : '')
     + (last ? `<div class="card"><h2>Dernière partie à cette table</h2>
-      <span class="${last.sa > last.sb ? 'win' : ''}">${side(last, 'a')} ${last.sa}</span> –
-      <span class="${last.sb > last.sa ? 'win' : ''}">${last.sb} ${side(last, 'b')}</span>
+      ${isFive(last) ? fiveLine(last) : `<span class="${last.sa > last.sb ? 'win' : ''}">${side(last, 'a')} ${last.sa}</span> –
+      <span class="${last.sb > last.sa ? 'win' : ''}">${last.sb} ${side(last, 'b')}</span>`}
       ${gameDeals(last).length ? `<p style="margin-bottom:0"><button class="link" style="padding:0" onclick="openSheet('${last.id}')">Voir sa feuille de points</button></p>` : ''}</div>` : '');
 }
 
@@ -1107,8 +1167,7 @@ function viewTableQr(ev) {
   const cards = qrMode === 'table'
     ? Array.from({ length:count }, (_, i) => `<div class="card qr"><h2>Table ${i + 1}</h2>${qrSvg(appUrl(`table/${ev.id}/${i + 1}`))}
         <p class="muted" style="margin-bottom:0">Scannez pour ouvrir la partie en cours à cette table</p></div>`).join('')
-    : pendingGames(ev).map(g => `<div class="card qr"><h2>${tableLabel(g)}</h2><p style="margin:0 0 8px">${side(g, 'a')}
-        <span class="muted">contre</span> ${side(g, 'b')}</p>${qrSvg(appUrl('feuille/' + g.id))}
+    : pendingGames(ev).map(g => `<div class="card qr"><h2>${tableLabel(g)}</h2><p style="margin:0 0 8px">${versus(g)}</p>${qrSvg(appUrl('feuille/' + g.id))}
         <p class="muted" style="margin-bottom:0">Feuille de points de cette partie</p></div>`).join('');
   const seg = (v, label) => `<button type="button" class="${qrMode === v ? 'on' : ''}" onclick="qrMode='${v}';render()">${label}</button>`;
   return `<div class="toolbar no-print"><button class="link" style="padding:0" onclick="history.length > 1 ? history.back() : goHome()">← Retour</button>
@@ -1139,6 +1198,7 @@ function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onc
   const ev = state.events.find(e => e.id === g.eventId);
   const deals = gameDeals(g);
   const finished = !isPending(g);
+  if (isFive(g)) return back + fiveSheet(g, ev);
   const [sa, sb] = finished ? [g.sa, g.sb] : dealTotals(deals);
   const open = !isClosed(ev);
   const byDeal = ev.entry === 'deals' || deals.length;
@@ -1175,6 +1235,44 @@ function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onc
       <p class="muted" style="margin-bottom:0">À scanner pour ouvrir cette feuille sur un autre téléphone</p></div>` : '');
 }
 
+// Feuille de points d'une table de 5 : totaux individuels (ramenés) et détail des donnes
+function fiveSheet(g, ev) {
+  const deals = gameDeals(g), finished = !isPending(g), open = !isClosed(ev);
+  const totals = Coinche.fiveTotals(fiveIds(g), deals, !!ev.rounding);
+  const ranked = fiveRanked(g);
+  const goal = fiveGoal(ev, deals.length);
+  const status = finished ? `Vainqueurs : ${esc(ranked.filter(p => p.win).map(p => p.name).join(' & ') || 'aucun (égalité)')}` : goal[0].toUpperCase() + goal.slice(1);
+  const board = `<table><tr><th>#</th><th style="text-align:left">Joueur</th><th>Donnes jouées</th><th>Points</th></tr>
+    ${ranked.map((p, i) => `<tr><td class="rank">${i + 1}</td><td style="text-align:left" class="${p.win ? 'win' : ''}">${esc(p.name)}</td>
+      <td>${totals[p.id].played}</td><td><b>${p.pts}</b></td></tr>`).join('')}</table>`;
+  const rows = deals.map(x => {
+    const seats = fiveSeatsOf(g, x.idx);
+    const detail = [x.made ? 'fait' : 'chuté', x.points !== null ? `${x.points} pts faits` : '', x.belote ? `belote ${teamNames(seats[x.belote])}` : '']
+      .filter(Boolean).join(' · ');
+    return `<tr><td>${x.idx + 1}</td><td style="text-align:left">${teamNames(seats[x.taker])} · ${x.contract === Coinche.CAPOT ? 'capot' : x.contract}${x.coinche > 1 ? ` ×${x.coinche}` : ''}
+      <br><span class="muted">${detail} · ${esc(name(seats.out))} passe</span></td>
+      <td>${x.pa}<br><span class="muted">${teamNames(seats.a)}</span></td><td>${x.pb}<br><span class="muted">${teamNames(seats.b)}</span></td></tr>`;
+  }).join('');
+  const table = deals.length ? `<div class="card"><h2>Donnes</h2><table class="deals"><tr><th>#</th><th style="text-align:left">Preneur · contrat</th>
+    <th>Camp 1</th><th>Camp 2</th></tr>${rows}</table></div>` : '';
+  let action = '';
+  if (!finished && open) action = dealForm(g, ev);
+  if (finished && open && deals.length && isOrganizer()) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
+  return `<div class="card ${finished ? 'champion' : ''}">
+      <p class="muted" style="margin:0 0 4px">${esc(ev.name)} · ${tableLabel(g)} · table de 5</p>
+      <p style="margin:0 0 8px"><b>${status}</b></p>${board}
+      <p class="muted" style="margin:6px 0 0">À chaque donne, un joueur passe son tour et les partenaires tournent : sur 5 donnes, chacun passe
+        une fois et joue une fois avec chacun des autres. Points ramenés au nombre de donnes de la partie (points des donnes jouées
+        × donnes de la partie ÷ donnes jouées). Les 2 meilleurs totaux marquent une victoire.</p>
+      ${rulesNote(ev).replace('<p class="muted">', '<p class="muted" style="margin:6px 0 0">')}
+      ${isClosed(ev) ? '<p class="muted" style="margin:6px 0 0">🔒 Événement clos : consultation seule.</p>' : ''}
+    </div>` + action + table
+    + `<p><button class="link" style="padding:0" onclick="shareSheet('${g.id}')">Partager le lien de cette feuille</button> ·
+      <button class="link" style="padding:0" onclick="sheetQr=!sheetQr;render()">${sheetQr ? 'masquer le QR code' : 'QR code'}</button></p>`
+    + (sheetQr ? `<div class="card qr" style="text-align:center">${qrSvg(appUrl('feuille/' + g.id))}
+      <p class="muted" style="margin-bottom:0">À scanner pour ouvrir cette feuille sur un autre téléphone</p></div>` : '');
+}
+
 function draftDeal(d) {
   const beloteCounts = currentEvent()?.count === 'points';
   return { taker:d.taker, contract:Number(d.contract), coinche:Number(d.coinche), belote:(beloteCounts && d.belote) || null,
@@ -1184,8 +1282,8 @@ function previewText(g, ev) {
   const d = dealDraft[g.id];
   const deal = draftDeal(d), settings = { count:ev.count, rounding:ev.rounding };
   if (!d.taker || !d.contract || Coinche.checkDeal(deal, settings)) return '';
-  const r = Coinche.scoreDeal(deal, settings);
-  return `${r.made ? 'Contrat fait' : 'Chuté'} → ${side(g, 'a')} +${r.pa} · ${side(g, 'b')} +${r.pb}`;
+  const r = Coinche.scoreDeal(deal, settings), n = gameDeals(g).length;
+  return `${r.made ? 'Contrat fait' : 'Chuté'} → ${dealSide(g, 'a', n)} +${r.pa} · ${dealSide(g, 'b', n)} +${r.pb}`;
 }
 function dealPreview(id) {
   const el = document.getElementById('prev-' + id);
@@ -1207,7 +1305,9 @@ function submitDeal(id) {
     const data = await api('POST', `games/${id}/deals`, { idx:gameDeals(g).length, ...deal });
     dealDraft[id] = { taker:'', contract:'', coinche:1, belote:'', points:'', made:null };
     const done = data.games.find(x => x.id === id);
-    if (done?.sa !== null && !sheetView && screen !== 'table') {   // sur la feuille, le résultat est déjà affiché
+    if (done?.sa !== null && isFive(done) && !sheetView && screen !== 'table') {
+      finishedNote = `Partie terminée (${tableLabel(g)}, table de 5) : ${fiveLine(done)}.`;
+    } else if (done?.sa !== null && !sheetView && screen !== 'table') {   // sur la feuille, le résultat est déjà affiché
       const winner = done.sa === done.sb ? 'Égalité' : `Vainqueur : ${side(g, done.sa > done.sb ? "a" : "b")}`;
       finishedNote = `Partie terminée (${tableLabel(g)}) : ${side(g, 'a')} ${done.sa} – ${done.sb} ${side(g, 'b')}. ${winner}.`;
     }
@@ -1216,7 +1316,7 @@ function submitDeal(id) {
 function undoDeal(id) {
   const g = state.games.find(x => x.id === id);
   const last = gameDeals(g).at(-1);
-  if (!last || !confirm(`Annuler la donne ${last.idx + 1} (${side(g, 'a')} +${last.pa}, ${side(g, 'b')} +${last.pb}) ?`.replace(/&amp;/g, '&'))) return;
+  if (!last || !confirm(`Annuler la donne ${last.idx + 1} (${dealSide(g, 'a', last.idx)} +${last.pa}, ${dealSide(g, 'b', last.idx)} +${last.pb}) ?`.replace(/&amp;/g, '&'))) return;
   act(() => api('DELETE', `games/${id}/deals/last`), 'Dernière donne annulée');
 }
 
@@ -1354,7 +1454,7 @@ function addTeamGame() {
   draft.err = '';
   act(async () => {
     await api('POST', 'games', { eventId:currentEvent().id, teamA:draft.ta, teamB:draft.tb, ...scores });
-    draft = { a1:'', a2:'', b1:'', b2:'', ta:'', tb:'', sa:'', sb:'', err:'' };
+    draft = { a1:'', a2:'', b1:'', b2:'', x:'', ta:'', tb:'', sa:'', sb:'', err:'' };
     if (scores) tab = 'classement';
   }, scores ? 'Partie enregistrée' : 'Partie lancée');
 }
@@ -1385,7 +1485,7 @@ function viewUpcoming(ev, round) {
     const rest = restsOf(ev, r);
     return `<p style="margin:10px 0 2px"><b>Tour ${r}</b>${rest.length ? ` <span class="muted">· repos : ${esc(rest.join(', '))}</span>` : ''}</p>`
       + later.filter(g => g.round === r).sort((x, y) => x.table - y.table).map(g =>
-        `<div class="game"><span>${side(g, 'a')} <span class="muted">contre</span> ${side(g, 'b')}</span><span class="tag">${g.stage === 'group' ? groupName(g.grp) + ' · ' : ''}Table ${g.table}</span></div>`).join('');
+        `<div class="game"><span>${versus(g)}</span><span class="tag">${g.stage === 'group' ? groupName(g.grp) + ' · ' : ''}Table ${g.table}${isFive(g) ? ' · à 5' : ''}</span></div>`).join('');
   }).join('')}
   ${later.some(g => g.stage) ? '' : `<button class="ghost" style="margin-top:8px;padding-left:0" onclick="deletePlan()">Supprimer les tours non joués</button>`}</div>`;
 }
@@ -1394,8 +1494,14 @@ function viewPlanner(ev) {
   const chosen = (planDraft.players ?? rosterIds(ev)).filter(id => rosterIds(ev).includes(id));
   const n = chosen.length;
   const adhoc = eventGames(ev).some(g => isPending(g) && g.round === null);
+  // Tables de 5 plutôt que du repos : autant que le reste de la division par 4 (9 → 1, 10 → 2, 15 → 3), si possible
+  const canFive = n % 4 && 5 * (n % 4) <= n;
+  const fives = canFive && planDraft.fives !== false ? n % 4 : 0;
+  const fours = (n - 5 * fives - (fives ? 0 : n % 4)) / 4;
+  const tablesTxt = [fours ? `${fours} table${fours > 1 ? 's' : ''} de 4` : '', fives ? `${fives} table${fives > 1 ? 's' : ''} de 5` : ''].filter(Boolean).join(' et ');
   const info = n < 4 ? 'Cochez au moins 4 joueurs.'
-    : `${n} joueurs : ${Math.floor(n / 4)} table${n >= 8 ? 's' : ''} par tour${n % 4 ? `, ${n % 4} au repos à tour de rôle` : ''}.`;
+    : `${n} joueurs : ${tablesTxt} par tour${!fives && n % 4 ? `, ${n % 4} au repos à tour de rôle` : ''}.`
+      + (fives ? ' Aux tables de 5, un joueur passe à chaque donne ; ce sont des joueurs différents à chaque tour.' : '');
   const boxes = rosterPlayers(ev).map(p => `<label><input type="checkbox" ${chosen.includes(p.id) ? 'checked' : ''}
     onchange="togglePlanPlayer('${p.id}', this.checked)">${esc(p.name)}</label>`).join('');
   return `<div class="card"><details ${planDraft.open ? 'open' : ''}>
@@ -1408,6 +1514,8 @@ function viewPlanner(ev) {
     <div class="row"><label class="fit" for="prounds">Nombre de tours</label>
       <input id="prounds" type="number" inputmode="numeric" min="1" max="30" value="${esc(planDraft.rounds)}"
         oninput="planDraft.rounds=this.value" style="max-width:90px"></div>
+    ${canFive ? `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" style="width:auto"
+      ${planDraft.fives !== false ? 'checked' : ''} onchange="planDraft.fives=this.checked;render()">Tables de 5 plutôt que des joueurs au repos</label>` : ''}
     <p class="muted">${info}</p>
     ${adhoc ? `<p class="err">Terminez ou annulez les parties ajoutées à la main avant de planifier.</p>` : ''}
     <button class="btn" onclick="makePlan()" ${n < 4 || adhoc ? 'disabled' : ''}>Générer le planning</button>
@@ -1427,7 +1535,7 @@ function makePlan() {
   const rounds = Number(planDraft.rounds);
   if (!Number.isInteger(rounds) || rounds < 1 || rounds > 30) return toast('Nombre de tours : entre 1 et 30.', true);
   act(async () => {
-    const { plan } = await api('POST', `events/${ev.id}/plan`, { players, rounds });
+    const { plan } = await api('POST', `events/${ev.id}/plan`, { players, rounds, fives:planDraft.fives !== false });
     const span = plan.from === plan.to ? `Tour ${plan.from} planifié` : `Tours ${plan.from} à ${plan.to} planifiés`;
     planDraft.msg = `${span}. ` + (plan.partnerRepeats === 0
       ? 'Aucun partenaire répété.'
@@ -1461,14 +1569,14 @@ function checkScores(rawA, rawB) {
 }
 
 function addGame() {
-  const { a1, a2, b1, b2 } = draft;
+  const { a1, a2, b1, b2, x } = draft;
   if (![a1, a2, b1, b2].every(Boolean)) return setErr('Choisissez les 4 joueurs.');
-  const scores = checkScores(draft.sa, draft.sb);
+  const scores = x ? null : checkScores(draft.sa, draft.sb);
   if (typeof scores === 'string') return setErr(scores);
   draft.err = '';
   act(async () => {
-    await api('POST', 'games', { eventId:currentEvent()?.id, a:[a1, a2], b:[b1, b2], ...scores });
-    draft = { a1:'', a2:'', b1:'', b2:'', sa:'', sb:'', err:'' };
+    await api('POST', 'games', { eventId:currentEvent()?.id, a:[a1, a2], b:[b1, b2], ...(x ? { x } : {}), ...scores });
+    draft = { a1:'', a2:'', b1:'', b2:'', x:'', sa:'', sb:'', err:'' };
     if (scores) tab = 'classement';   // match lancé : on reste ici pour préparer la table suivante
   }, scores ? 'Partie enregistrée' : 'Partie lancée');
 }
@@ -1522,13 +1630,14 @@ function saveFix(id) {
 }
 function cancelGame(id) {
   const g = state.games.find(g => g.id === id);
-  if (!g || !confirm(`Annuler la partie de la table ${g.table} (${g.a.map(name).join(' & ')} contre ${g.b.map(name).join(' & ')}) ?`)) return;
+  if (!g || !confirm(`Annuler la partie de la table ${g.table} (${isFive(g) ? fiveIds(g).map(name).join(', ') : `${g.a.map(name).join(' & ')} contre ${g.b.map(name).join(' & ')}`}) ?`)) return;
   act(async () => { await api('DELETE', 'games/' + id); delete scoreDraft[id]; }, 'Partie annulée');
 }
 function setErr(m) { draft.err = m; render(); }
 function delGame(id) {
   const g = state.games.find(g => g.id === id);
-  if (!g || !confirm(`Supprimer la partie ${g.a.map(name).join(' & ')} ${g.sa} – ${g.sb} ${g.b.map(name).join(' & ')} ?`)) return;
+  if (!g || !confirm(isFive(g) ? `Supprimer la partie à 5 (${fiveRanked(g).map(p => `${p.name} ${p.pts}`).join(', ')}) ?`
+    : `Supprimer la partie ${g.a.map(name).join(' & ')} ${g.sa} – ${g.sb} ${g.b.map(name).join(' & ')} ?`)) return;
   act(() => api('DELETE', 'games/' + id), 'Partie supprimée');
 }
 
@@ -1584,8 +1693,8 @@ function enrollPicked() {
 let replaceDraft = null;   // { id, name, scope }
 function openReplace(id) { replaceDraft = replaceDraft?.id === id ? null : { id, name:'', scope:'upcoming' }; render(); }
 function replaceForm(ev, p, others) {
-  const played = state.games.filter(g => g.eventId === ev.id && g.sa !== null && [...g.a, ...g.b].includes(p.id)).length;
-  const pending = state.games.filter(g => g.eventId === ev.id && g.sa === null && [...g.a, ...g.b].includes(p.id)).length;
+  const played = state.games.filter(g => g.eventId === ev.id && g.sa !== null && gamePlayers(g).includes(p.id)).length;
+  const pending = state.games.filter(g => g.eventId === ev.id && g.sa === null && gamePlayers(g).includes(p.id)).length;
   const scope = (v, label, help) => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0">
     <input type="radio" name="rscope" style="width:auto;margin-top:3px" ${replaceDraft.scope === v ? 'checked' : ''}
       onchange="replaceDraft.scope='${v}'"><span>${label}<br><span class="muted">${help}</span></span></label>`;
@@ -1636,7 +1745,7 @@ function dealLine(id) {
 function viewPlayer(id) {
   const me = state.players.find(p => p.id === id);
   const back = `<button class="link" style="padding:0 0 12px" onclick="closePlayer()">← Retour</button>`;
-  const mine = g => g.a.includes(id) || g.b.includes(id);
+  const mine = g => gamePlayers(g).includes(id);
   const total = { games:0, wins:0, pts:0 };
   const sections = eventsRecentFirst().map(ev => {
     const games = eventGames(ev).filter(mine);
@@ -1647,6 +1756,13 @@ function viewPlayer(id) {
     const when = g => g.finishedAt ?? Number.MAX_SAFE_INTEGER;
     games.sort((x, y) => when(y) - when(x));
     const rows = games.map(g => {
+      if (isFive(g)) {   // table de 5 : pas de partenaire fixe
+        const others = `table de 5 avec ${esc(fiveIds(g).filter(x => x !== id).map(name).join(', '))}`;
+        if (isPending(g)) return `<div class="game clickable" onclick="openSheet('${g.id}')"><div>${others}</div><span class="tag">${tableLabel(g)}</span></div>`;
+        const ranked = fiveRanked(g), me = ranked.find(p => p.id === id), pos = ranked.indexOf(me) + 1;
+        return `<div class="game clickable" onclick="openSheet('${g.id}')"><div>${others}<br><b>${me.pts}</b> pts · ${pos}<sup>${pos === 1 ? 'er' : 'e'}</sup> sur 5</div>
+          <span class="res ${me.win ? 'v' : 'd'}">${me.win ? 'Victoire' : 'Défaite'}</span></div>`;
+      }
       const [team, opp] = g.a.includes(id) ? [g.a, g.b] : [g.b, g.a];
       const partner = name(team.find(x => x !== id));
       const vs = `avec <b>${esc(partner)}</b> · contre ${teamNames(opp)}`;

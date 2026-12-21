@@ -65,7 +65,51 @@
     return Math.max(sa, sb) >= end.value && sa !== sb;
   }
 
-  const api = { CAPOT, CONTRACTS, COINCHES, BELOTE, scoreDeal, checkDeal, isOver, split };
+  // --- Table de 5 : à chaque donne, 4 joueurs jouent en 2 contre 2 et le 5e passe son tour ---
+  // players = [a1, a2, b1, b2, x] (x : 5e joueur). Ordre de rotation [x, a1, b1, b2, a2] : à la donne k,
+  // R[k] passe, R[k+1] et R[k+4] jouent ensemble contre R[k+2] et R[k+3]. Sur 5 donnes, chacun passe une
+  // fois et joue exactement une fois avec chacun des 4 autres ; la 1re donne oppose a1 & a2 à b1 & b2.
+  function fiveSeats(players, idx) {
+    const [a1, a2, b1, b2, x] = players;
+    const R = [x, a1, b1, b2, a2], at = i => R[(idx + i) % 5];
+    return { out: at(0), a: [at(1), at(4)], b: [at(2), at(3)] };
+  }
+  // Nombre de donnes d'une partie à 5 en « nombre de donnes » : multiple de 5 le plus proche (au moins 5)
+  const fiveRounds = value => Math.max(5, Math.round(value / 5) * 5);
+  /**
+   * Totaux individuels d'une table de 5. deals = [{ pa, pb }, …] dans l'ordre.
+   * Points ramenés au nombre de donnes de la partie : brut × donnes ÷ donnes jouées (arrondi),
+   * pour être comparables à une table de 4 où chacun joue toutes les donnes.
+   * Renvoie { [id]: { raw, played, score } }.
+   */
+  function fiveTotals(players, deals, rounding = false) {
+    const t = Object.fromEntries(players.map(id => [id, { raw:0, played:0, score:0 }]));
+    deals.forEach((d, idx) => {
+      const seats = fiveSeats(players, idx);
+      for (const id of seats.a) { t[id].raw += d.pa; t[id].played++; }
+      for (const id of seats.b) { t[id].raw += d.pb; t[id].played++; }
+    });
+    const r = rounding ? v => Math.round(v / 10) * 10 : Math.round;   // à la dizaine si l'événement arrondit
+    for (const id of players) t[id].score = t[id].played ? r(t[id].raw * deals.length / t[id].played) : 0;
+    return t;
+  }
+  // Fin d'une partie à 5 : en donnes, au multiple de 5 ; en points, à la fin d'un tour complet (chacun
+  // a passé autant de fois) dès qu'un joueur atteint l'objectif (points ramenés)
+  function fiveOver(players, deals, end) {
+    const n = deals.length;
+    if (end.type === 'rounds') return n >= fiveRounds(end.value);
+    if (!n || n % 5) return false;
+    return Object.values(fiveTotals(players, deals)).some(t => t.score >= end.value);
+  }
+  // Vainqueurs d'une table de 5 : les 2 meilleurs totaux (comme les 2 gagnants d'une table de 4) ;
+  // en cas d'égalité avec le 3e, seuls ceux strictement au-dessus du 3e gagnent
+  function fiveWinners(scores) {
+    const sorted = Object.values(scores).sort((x, y) => y - x);
+    return Object.keys(scores).filter(id => scores[id] > sorted[2]);
+  }
+
+  const api = { CAPOT, CONTRACTS, COINCHES, BELOTE, scoreDeal, checkDeal, isOver, split,
+    fiveSeats, fiveRounds, fiveTotals, fiveOver, fiveWinners };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Coinche = api;
 })(typeof window === 'undefined' ? globalThis : window);

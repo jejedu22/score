@@ -105,3 +105,17 @@ s'il est inscrit à plusieurs événements, le nouveau nom s'applique partout.
 les parties en cours ou planifiées, son équipe et ses tours de repos passent au remplaçant.
 « Partout » : corrige une erreur de joueur, toutes les parties de l'événement passent au remplaçant.
 
+**Tables de 5** (événement individuel) : à chaque donne, 4 joueurs jouent en 2 contre 2 et le 5e passe son
+tour ; la rotation est automatique (sur 5 donnes, chacun passe une fois et joue une fois avec chacun des 4 autres).
+- La planification fait des tables de 5 plutôt que de laisser des joueurs au repos quand le nombre de joueurs
+  n'est pas un multiple de 4 (9 → 4 + 5, 10 → 5 + 5, 13 → 4 + 4 + 5…) ; avec 6, 7 ou 11 joueurs, il reste du repos.
+  Les places aux tables de 5 tournent entre les joueurs. Une case permet de revenir au repos.
+- Une table de 5 peut aussi se lancer à la main (« 5e joueur » dans Nouvelle partie).
+- Elle se joue toujours sur la feuille de points (donne par donne), même si l'événement est en score final.
+- Fin de partie : en nombre de donnes, multiple de 5 le plus proche du réglage (8 → 10) ; en points, à la fin
+  d'un tour de 5 donnes dès qu'un joueur atteint l'objectif.
+- Points de chaque joueur ramenés au nombre de donnes de la partie (points des donnes jouées × donnes de la
+  partie ÷ donnes jouées), pour être comparables à une table de 4. Les 2 meilleurs totaux marquent une
+  victoire (en cas d'égalité avec le 3e, seuls ceux au-dessus gagnent).
+- Correction : annuler la dernière donne sur la feuille rouvre la partie.
+
