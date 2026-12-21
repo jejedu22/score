@@ -471,11 +471,11 @@ function seatMap(g, idx) {
 }
 // Camp d'une donne : à une table de 5, les joueurs de ce camp pour cette donne
 const dealSide = (g, k, idx) => (isFive(g) ? teamNames(fiveSeatsOf(g, idx)[k]) : side(g, k));
-// Totaux individuels (points ramenés) : définitifs une fois la partie terminée, sinon en direct
+// Total de chaque joueur (celui qui passe ne marque rien) : définitif une fois la partie terminée, sinon en direct
 function fiveScores(g) {
   if (g.scores) return g.scores;
   const ev = state.events.find(e => e.id === g.eventId);
-  const t = Coinche.fiveTotals(fiveIds(g), gameDeals(g), !!ev?.rounding, g.seats);
+  const t = Coinche.fiveTotals(fiveIds(g), gameDeals(g), g.seats);
   return Object.fromEntries(Object.entries(t).map(([id, v]) => [id, v.score]));
 }
 function fiveRanked(g) {
@@ -497,7 +497,7 @@ const versus = g => (isFive(g) ? fiveLine(g) : `${side(g, 'a')} <span class="mut
 function stats(games) {   // parties terminées uniquement
   const s = Object.fromEntries(state.players.map(p => [p.id, { id:p.id, name:p.name, pts:0, games:0, wins:0 }]));
   for (const g of games) {
-    if (isFive(g)) {   // table de 5 : points ramenés de chacun, victoire pour les 2 meilleurs
+    if (isFive(g)) {   // table de 5 : points de chacun, victoire pour les 2 meilleurs
       const sc = g.scores ?? {}, win = Coinche.fiveWinners(sc);
       for (const id of fiveIds(g)) {
         if (!s[id]) continue;
@@ -1255,10 +1255,10 @@ function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onc
       <p class="muted" style="margin-bottom:0">À scanner pour ouvrir cette feuille sur un autre téléphone</p></div>` : '');
 }
 
-// Feuille de points d'une table de 5 : totaux individuels (ramenés) et détail des donnes
+// Feuille de points d'une table de 5 : total de chaque joueur et détail des donnes
 function fiveSheet(g, ev) {
   const deals = gameDeals(g), finished = !isPending(g), open = !isClosed(ev);
-  const totals = Coinche.fiveTotals(fiveIds(g), deals, !!ev.rounding, g.seats);
+  const totals = Coinche.fiveTotals(fiveIds(g), deals, g.seats);
   const ranked = fiveRanked(g);
   const goal = fiveGoal(ev, deals.length);
   const status = finished ? `Vainqueurs : ${esc(ranked.filter(p => p.win).map(p => p.name).join(' & ') || 'aucun (égalité)')}` : goal[0].toUpperCase() + goal.slice(1);
@@ -1290,8 +1290,7 @@ function fiveSheet(g, ev) {
       <p class="muted" style="margin:6px 0 0">${g.seats === 'fixed'
         ? 'Places fixes : à chaque donne, un joueur passe son tour et laisse sa place vide ; les partenaires sont face à face.'
         : 'À chaque donne, un joueur passe son tour et les partenaires tournent : sur 5 donnes, chacun passe une fois et joue une fois avec chacun des autres.'}
-        Points ramenés au nombre de donnes de la partie (points des donnes jouées
-        × donnes de la partie ÷ donnes jouées). Les 2 meilleurs totaux marquent une victoire.</p>
+        Chacun marque les points de son camp ; celui qui passe ne marque rien. Les 2 meilleurs totaux marquent une victoire.</p>
       ${rulesNote(ev).replace('<p class="muted">', '<p class="muted" style="margin:6px 0 0">')}
       ${isClosed(ev) ? '<p class="muted" style="margin:6px 0 0">🔒 Événement clos : consultation seule.</p>' : ''}
     </div>` + plan + action + table

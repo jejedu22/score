@@ -87,28 +87,26 @@
   const fiveRounds = value => Math.max(5, Math.round(value / 5) * 5);
   /**
    * Totaux individuels d'une table de 5. deals = [{ pa, pb }, …] dans l'ordre.
-   * Points ramenés au nombre de donnes de la partie : brut × donnes ÷ donnes jouées (arrondi),
-   * pour être comparables à une table de 4 où chacun joue toutes les donnes.
-   * Renvoie { [id]: { raw, played, score } }.
+   * Chacun marque les points de son camp sur les donnes qu'il joue ; celui qui passe ne marque rien.
+   * Renvoie { [id]: { raw, played, score } } (score = raw).
    */
-  function fiveTotals(players, deals, rounding = false, seatMode = 'rotate') {
+  function fiveTotals(players, deals, seatMode = 'rotate') {
     const t = Object.fromEntries(players.map(id => [id, { raw:0, played:0, score:0 }]));
     deals.forEach((d, idx) => {
       const seats = fiveSeats(players, idx, seatMode);
       for (const id of seats.a) { t[id].raw += d.pa; t[id].played++; }
       for (const id of seats.b) { t[id].raw += d.pb; t[id].played++; }
     });
-    const r = rounding ? v => Math.round(v / 10) * 10 : Math.round;   // à la dizaine si l'événement arrondit
-    for (const id of players) t[id].score = t[id].played ? r(t[id].raw * deals.length / t[id].played) : 0;
+    for (const id of players) t[id].score = t[id].raw;
     return t;
   }
   // Fin d'une partie à 5 : en donnes, au multiple de 5 ; en points, à la fin d'un tour complet (chacun
-  // a passé autant de fois) dès qu'un joueur atteint l'objectif (points ramenés)
+  // a passé autant de fois) dès qu'un joueur atteint l'objectif
   function fiveOver(players, deals, end, seatMode = 'rotate') {
     const n = deals.length;
     if (end.type === 'rounds') return n >= fiveRounds(end.value);
     if (!n || n % 5) return false;
-    return Object.values(fiveTotals(players, deals, false, seatMode)).some(t => t.score >= end.value);
+    return Object.values(fiveTotals(players, deals, seatMode)).some(t => t.score >= end.value);
   }
   // Vainqueurs d'une table de 5 : les 2 meilleurs totaux (comme les 2 gagnants d'une table de 4) ;
   // en cas d'égalité avec le 3e, seuls ceux strictement au-dessus du 3e gagnent
