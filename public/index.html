@@ -105,6 +105,15 @@
   .field > span { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
   .totals-live { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8px; text-align:center; margin:4px 0 8px; }
   .totals-live b { display:block; font-size:28px; }
+  /* Plan d'une table de 5 en places fixes : 5 sièges autour d'une table ronde */
+  .seatmap { position:relative; width:240px; height:220px; margin:8px auto 4px; }
+  .seatmap::before { content:''; position:absolute; left:50%; top:50%; width:110px; height:110px; transform:translate(-50%, -50%);
+    border-radius:50%; background:var(--line); }
+  .seatmap .seat { position:absolute; transform:translate(-50%, -50%); padding:4px 10px; border-radius:999px; font-size:14px;
+    font-weight:600; white-space:nowrap; max-width:110px; overflow:hidden; text-overflow:ellipsis; border:2px solid var(--accent); background:var(--card); }
+  .seatmap .seat.a { background:var(--accent); color:#fff; }
+  .seatmap .seat.out { border-style:dashed; border-color:var(--muted); color:var(--muted); font-weight:400; }
+  .seatmap .n { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); font-size:12px; color:var(--muted); text-align:center; }
   .deals { font-size:14px; margin-bottom:8px; }
   .deals td, .deals th { padding:4px; }
   .preview { font-weight:600; min-height:20px; margin:6px 0; }
@@ -449,14 +458,24 @@ const fmtDate = t => new Date(t).toLocaleDateString('fr-FR', { day:'numeric', mo
 const isFive = g => !!g?.x;
 const fiveIds = g => [...g.a, ...g.b, g.x];
 const gamePlayers = g => [...g.a, ...g.b, g.x].filter(Boolean);
-const fiveSeatsOf = (g, idx) => Coinche.fiveSeats(fiveIds(g), idx);
+const fiveSeatsOf = (g, idx) => Coinche.fiveSeats(fiveIds(g), idx, g.seats);
+// Plan de table (places fixes) : sièges dans l'ordre des aiguilles d'une montre ; pour la donne idx,
+// les partenaires de chaque camp sont face à face, celui qui passe est en pointillés
+function seatMap(g, idx) {
+  const seats = fiveSeatsOf(g, idx), order = Coinche.fixedOrder(fiveIds(g));
+  return `<div class="seatmap" role="img" aria-label="Plan de table">${order.map((id, i) => {
+    const angle = (-90 + 72 * i) * Math.PI / 180, x = 50 + 40 * Math.cos(angle), y = 50 + 40 * Math.sin(angle);
+    const role = seats.out === id ? 'out' : seats.a.includes(id) ? 'a' : 'b';
+    return `<span class="seat ${role}" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%">${esc(name(id))}${role === 'out' ? ' · passe' : ''}</span>`;
+  }).join('')}${idx !== null ? `<span class="n">donne<br>${idx + 1}</span>` : ''}</div>`;
+}
 // Camp d'une donne : à une table de 5, les joueurs de ce camp pour cette donne
 const dealSide = (g, k, idx) => (isFive(g) ? teamNames(fiveSeatsOf(g, idx)[k]) : side(g, k));
 // Totaux individuels (points ramenés) : définitifs une fois la partie terminée, sinon en direct
 function fiveScores(g) {
   if (g.scores) return g.scores;
   const ev = state.events.find(e => e.id === g.eventId);
-  const t = Coinche.fiveTotals(fiveIds(g), gameDeals(g), !!ev?.rounding);
+  const t = Coinche.fiveTotals(fiveIds(g), gameDeals(g), !!ev?.rounding, g.seats);
   return Object.fromEntries(Object.entries(t).map(([id, v]) => [id, v.score]));
 }
 function fiveRanked(g) {
@@ -826,6 +845,7 @@ function dealCard(g, ev) {
     <p style="margin:0 0 6px">${fiveLine(g)}</p>
     <p class="muted" style="margin:0 0 8px">${deals.length} donne${deals.length > 1 ? 's' : ''} · ${fiveGoal(ev, deals.length)}
       · passe : ${esc(name(fiveSeatsOf(g, deals.length).out))}</p>
+    ${g.seats === 'fixed' ? `<p class="muted" style="margin:-4px 0 8px">Places fixes, dans cet ordre : ${esc(Coinche.fixedOrder(fiveIds(g)).map(name).join(' → '))}</p>` : ''}
     <button class="btn" style="width:100%" onclick="openSheet('${g.id}')">Feuille de points</button></div>`;
   const [sa, sb] = dealTotals(deals);
   const goal = ev.endType === 'points' ? `objectif ${ev.endValue} pts` : `donne ${Math.min(deals.length + 1, ev.endValue)} sur ${ev.endValue}`;
@@ -1238,7 +1258,7 @@ function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onc
 // Feuille de points d'une table de 5 : totaux individuels (ramenés) et détail des donnes
 function fiveSheet(g, ev) {
   const deals = gameDeals(g), finished = !isPending(g), open = !isClosed(ev);
-  const totals = Coinche.fiveTotals(fiveIds(g), deals, !!ev.rounding);
+  const totals = Coinche.fiveTotals(fiveIds(g), deals, !!ev.rounding, g.seats);
   const ranked = fiveRanked(g);
   const goal = fiveGoal(ev, deals.length);
   const status = finished ? `Vainqueurs : ${esc(ranked.filter(p => p.win).map(p => p.name).join(' & ') || 'aucun (égalité)')}` : goal[0].toUpperCase() + goal.slice(1);
@@ -1255,18 +1275,26 @@ function fiveSheet(g, ev) {
   }).join('');
   const table = deals.length ? `<div class="card"><h2>Donnes</h2><table class="deals"><tr><th>#</th><th style="text-align:left">Preneur · contrat</th>
     <th>Camp 1</th><th>Camp 2</th></tr>${rows}</table></div>` : '';
+  const plan = g.seats === 'fixed' ? `<div class="card"><h2>Plan de table</h2>
+    <p style="margin:0">${deals.length || finished ? 'Gardez vos places toute la partie.'
+      : '<b>Placez-vous dans cet ordre</b>, dans le sens des aiguilles d\'une montre, et gardez vos places toute la partie :'}
+      ${esc(Coinche.fixedOrder(fiveIds(g)).map(name).join(' → '))}.</p>
+    ${seatMap(g, finished ? null : deals.length)}
+    ${finished ? '' : '<p class="muted" style="margin:0;text-align:center">En couleur et en blanc : les deux camps de la donne.</p>'}</div>` : '';
   let action = '';
   if (!finished && open) action = dealForm(g, ev);
   if (finished && open && deals.length && isOrganizer()) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
   return `<div class="card ${finished ? 'champion' : ''}">
       <p class="muted" style="margin:0 0 4px">${esc(ev.name)} · ${tableLabel(g)} · table de 5</p>
       <p style="margin:0 0 8px"><b>${status}</b></p>${board}
-      <p class="muted" style="margin:6px 0 0">À chaque donne, un joueur passe son tour et les partenaires tournent : sur 5 donnes, chacun passe
-        une fois et joue une fois avec chacun des autres. Points ramenés au nombre de donnes de la partie (points des donnes jouées
+      <p class="muted" style="margin:6px 0 0">${g.seats === 'fixed'
+        ? 'Places fixes : à chaque donne, un joueur passe son tour et laisse sa place vide ; les partenaires sont face à face.'
+        : 'À chaque donne, un joueur passe son tour et les partenaires tournent : sur 5 donnes, chacun passe une fois et joue une fois avec chacun des autres.'}
+        Points ramenés au nombre de donnes de la partie (points des donnes jouées
         × donnes de la partie ÷ donnes jouées). Les 2 meilleurs totaux marquent une victoire.</p>
       ${rulesNote(ev).replace('<p class="muted">', '<p class="muted" style="margin:6px 0 0">')}
       ${isClosed(ev) ? '<p class="muted" style="margin:6px 0 0">🔒 Événement clos : consultation seule.</p>' : ''}
-    </div>` + action + table
+    </div>` + plan + action + table
     + `<p><button class="link" style="padding:0" onclick="shareSheet('${g.id}')">Partager le lien de cette feuille</button> ·
       <button class="link" style="padding:0" onclick="sheetQr=!sheetQr;render()">${sheetQr ? 'masquer le QR code' : 'QR code'}</button></p>`
     + (sheetQr ? `<div class="card qr" style="text-align:center">${qrSvg(appUrl('feuille/' + g.id))}
@@ -1858,7 +1886,7 @@ function viewHome() {
 // Paramètres de partie de l'événement en préparation (brouillon jusqu'à l'enregistrement)
 let settingsDraft = null;
 const settingsOf = e => ({ entry:e.entry, endType:e.endType, endValue:String(e.endValue), count:e.count, rounding:e.rounding,
-  theme:e.theme, ambiance:e.ambiance });
+  fiveSeats:e.fiveSeats, theme:e.theme, ambiance:e.ambiance });
 const settingsDirty = e => !!settingsDraft && JSON.stringify(settingsDraft) !== JSON.stringify(settingsOf(e));
 function settingsPanel(e) {
   const s = settingsDraft ??= settingsOf(e);
@@ -1880,6 +1908,10 @@ function settingsPanel(e) {
       Coinche ×2, surcoinche ×4${s.count === 'points' ? ' ; belote +20' : ''}.</p>` : ''}
     <label class="field" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" ${s.rounding ? 'checked' : ''}
       onchange="settingsDraft.rounding=this.checked">Arrondir les scores à la dizaine</label>
+    ${isTeamEvent(e) ? '' : `<div class="field"><span>Tables de 5 (un joueur passe à chaque donne)</span>${seg('fiveSeats', [['rotate', 'Partenaires tournants'], ['fixed', 'Places fixes']])}
+      <p class="muted" style="margin:6px 0 0">${s.fiveSeats === 'fixed'
+        ? 'Chacun garde sa place (ordre indiqué sur la feuille) ; celui qui passe laisse sa place vide, les partenaires sont face à face. On joue 2 fois avec chacun de ses 2 vis-à-vis, jamais avec ses voisins.'
+        : 'Les joueurs changent de place pour que chacun joue une fois avec chacun des 4 autres sur 5 donnes.'}</p></div>`}
     <div class="field"><span>Ambiance</span><div class="amb-grid">${Object.entries(AMBIANCES).map(([k, a]) =>
       `<button type="button" class="${s.ambiance === k ? 'on' : ''}" onclick="settingsDraft.ambiance='${k}';${a.theme ? `settingsDraft.theme='${a.theme}';` : ''}render()">${ambIcon(k)} ${a.label}</button>`).join('')}</div>
       <p class="muted" style="margin:6px 0 0">Décor et couleurs de l'événement ; sur l'écran salle, une animation (neige, confettis…).</p></div>

@@ -97,7 +97,9 @@ function openDb(dbPath) {
   addColumn('games', 'ko', 'INTEGER');    // phase finale : nombre d'équipes du tour (8 = quarts)
   addColumn('games', 'slot', 'INTEGER');  // phase finale : position du match dans le tableau
   addColumn('games', 'x1', 'TEXT REFERENCES players(id)');   // table de 5 : 5e joueur (un joueur passe à chaque donne)
-  addColumn('games', 'scores', 'TEXT');   // table de 5 terminée : totaux individuels ramenés (JSON { id: points })
+  addColumn('games', 'scores', 'TEXT');
+  addColumn('games', 'seats', 'TEXT');    // table de 5 : 'fixed' (places fixes) ou NULL (partenaires tournants)
+  addColumn('events', 'five_seats', "TEXT NOT NULL DEFAULT 'rotate'");   // tables de 5 : 'rotate' ou 'fixed'   // table de 5 terminée : totaux individuels ramenés (JSON { id: points })
   addColumn('events', 'mode', "TEXT NOT NULL DEFAULT 'individual'");   // 'individual' ou 'team'
   addColumn('events', 'closed_at', 'INTEGER');
   addColumn('events', 'groups', 'INTEGER');    // tournoi : nombre de poules (NULL = pas de tournoi)
@@ -244,7 +246,7 @@ function createApp(db, options = {}) {
   function getState(scope) {
     const events = db.prepare(`SELECT id, name, created_at AS createdAt, mode, closed_at AS closedAt,
       groups, ko_size AS koSize, entry, end_type AS endType, end_value AS endValue, count_mode AS count,
-      rounding, theme, ambiance,
+      rounding, theme, ambiance, five_seats AS fiveSeats,
       (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NOT NULL) AS played,
       (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NULL) AS todo
       FROM events e ORDER BY created_at, rowid`).all().map(e => ({ ...e, rounding: !!e.rounding }));
@@ -259,6 +261,7 @@ function createApp(db, options = {}) {
       FROM players p ORDER BY created_at, rowid`).all().map(p => ({ ...p, used: !!p.used }));
     const games = db.prepare(`SELECT * FROM games${only} ORDER BY created_at, rowid`).all(...args)
       .map(g => ({ id: g.id, eventId: g.event_id, a: [g.a1, g.a2], b: [g.b1, g.b2], x: g.x1, scores: g.scores ? JSON.parse(g.scores) : null,
+        seats: g.x1 ? g.seats ?? 'rotate' : null,
         sa: g.sa, sb: g.sb,
         table: g.table_no, round: g.round, finishedAt: g.finished_at,
         teamA: g.team_a, teamB: g.team_b, stage: g.stage, grp: g.grp, ko: g.ko, slot: g.slot }));
@@ -292,16 +295,19 @@ function createApp(db, options = {}) {
   };
   const nextRound = eventId => (db.prepare('SELECT MAX(round) AS r FROM games WHERE event_id = ?').get(eventId).r ?? 0) + 1;
   const insertGame = db.prepare(`INSERT INTO games (id, event_id, a1, a2, b1, b2, sa, sb, table_no, round, created_at,
-    finished_at, team_a, team_b, stage, grp, ko, slot, x1) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    finished_at, team_a, team_b, stage, grp, ko, slot, x1, seats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const isFive = g => !!g.x1;
   const fivePlayers = g => [g.a1, g.a2, g.b1, g.b2, g.x1];
+  const seatMode = g => g.seats ?? 'rotate';
+  // Mode de placement d'une nouvelle table de 5 : celui de l'événement
+  const newSeats = ev => (ev.five_seats === 'fixed' ? 'fixed' : null);
   // Match entre deux équipes fixes : les joueurs sont repris de l'équipe
   const teamGame = (eventId, ta, tb, extra) => {
     const t = id => db.prepare('SELECT p1, p2 FROM teams WHERE id = ?').get(id);
     const [x, y] = [t(ta), t(tb)];
     insertGame.run(uid(), eventId, x.p1, x.p2, y.p1, y.p2, extra.sa ?? null, extra.sb ?? null, extra.table ?? null,
       extra.round ?? null, Date.now(), extra.sa != null ? Date.now() : null, ta, tb,
-      extra.stage ?? null, extra.grp ?? null, extra.ko ?? null, extra.slot ?? null, null);
+      extra.stage ?? null, extra.grp ?? null, extra.ko ?? null, extra.slot ?? null, null, null);
   };
   const winnerOf = g => (g.sa > g.sb ? g.team_a : g.team_b);
   // Un joueur qui joue dans un événement y est inscrit
@@ -324,7 +330,7 @@ function createApp(db, options = {}) {
     const s = {
       entry: body.entry ?? ev.entry, end_type: body.endType ?? ev.end_type, end_value: Number(body.endValue ?? ev.end_value),
       count_mode: body.count ?? ev.count_mode, rounding: body.rounding ?? !!ev.rounding, theme: body.theme ?? ev.theme,
-      ambiance: body.ambiance ?? ev.ambiance,
+      ambiance: body.ambiance ?? ev.ambiance, five_seats: body.fiveSeats ?? ev.five_seats,
     };
     if (!['total', 'deals'].includes(s.entry)) throw new HttpError(400, 'Mode de saisie invalide');
     if (!['points', 'rounds'].includes(s.end_type)) throw new HttpError(400, 'Fin de partie invalide');
@@ -335,6 +341,7 @@ function createApp(db, options = {}) {
     if (typeof s.rounding !== 'boolean') throw new HttpError(400, 'Arrondi invalide');
     if (!THEMES.includes(s.theme)) throw new HttpError(400, 'Couleurs invalides');
     if (!AMBIANCES.includes(s.ambiance)) throw new HttpError(400, 'Ambiance invalide');
+    if (!['rotate', 'fixed'].includes(s.five_seats)) throw new HttpError(400, 'Tables de 5 : réglage invalide');
     return { ...s, rounding: s.rounding ? 1 : 0 };
   }
 
@@ -407,10 +414,14 @@ function createApp(db, options = {}) {
           if (typeof body.settings !== 'object' || body.settings === null) throw new HttpError(400, 'Réglages invalides');
           const s = parseSettings(body.settings, ev);
           // Les couleurs et l'ambiance restent modifiables sur un événement clos, pas les règles de partie
-          const rulesChanged = ['entry', 'end_type', 'end_value', 'count_mode', 'rounding'].some(k => s[k] !== ev[k]);
+          const rulesChanged = ['entry', 'end_type', 'end_value', 'count_mode', 'rounding', 'five_seats'].some(k => s[k] !== ev[k]);
           if (rulesChanged) assertOpen(getEvent(ev.id));
           db.prepare(`UPDATE events SET entry = ?, end_type = ?, end_value = ?, count_mode = ?, rounding = ?, theme = ?,
-            ambiance = ? WHERE id = ?`).run(s.entry, s.end_type, s.end_value, s.count_mode, s.rounding, s.theme, s.ambiance, ev.id);
+            ambiance = ?, five_seats = ? WHERE id = ?`).run(s.entry, s.end_type, s.end_value, s.count_mode, s.rounding, s.theme, s.ambiance,
+            s.five_seats, ev.id);
+          // Tables de 5 pas encore commencées (sans donne) : elles suivent le nouveau réglage ; les autres gardent le leur
+          if (s.five_seats !== ev.five_seats) db.prepare(`UPDATE games SET seats = ? WHERE event_id = ? AND x1 IS NOT NULL AND sa IS NULL
+            AND NOT EXISTS (SELECT 1 FROM deals WHERE game_id = games.id)`).run(s.five_seats === 'fixed' ? 'fixed' : null, ev.id);
         }
       });
       return getState();
@@ -453,12 +464,12 @@ function createApp(db, options = {}) {
       const first = (db.prepare('SELECT MAX(round) AS r FROM games WHERE event_id = ?').get(params.id).r ?? 0) + 1;
       const now = Date.now();
       transaction(() => {
-        const addGame = db.prepare(`INSERT INTO games (id, event_id, a1, a2, b1, b2, x1, table_no, round, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        const addGame = db.prepare(`INSERT INTO games (id, event_id, a1, a2, b1, b2, x1, seats, table_no, round, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
         const addRest = db.prepare('INSERT INTO rests (event_id, round, player_id) VALUES (?, ?, ?)');
         enroll(params.id, players);
         result.rounds.forEach(({ tables, rest }, i) => {
-          tables.forEach((t, j) => addGame.run(uid(), params.id, t[0], t[1], t[2], t[3], t[4] ?? null, j + 1, first + i, now));
+          tables.forEach((t, j) => addGame.run(uid(), params.id, t[0], t[1], t[2], t[3], t[4] ?? null, t[4] ? newSeats(ev) : null, j + 1, first + i, now));
           rest.forEach(id => addRest.run(params.id, first + i, id));
         });
       });
@@ -754,7 +765,7 @@ function createApp(db, options = {}) {
           for (table = 1; used.has(table); table++);
         }
         insertGame.run(uid(), eventId, ...a, ...b, scores?.[0] ?? null, scores?.[1] ?? null, table, null, now,
-          scores ? now : null, ...teamIds, null, null, null, null, x);
+          scores ? now : null, ...teamIds, null, null, null, null, x, x ? newSeats(ev) : null);
         enroll(eventId, ids);
       });
       return getState();
@@ -845,8 +856,8 @@ function createApp(db, options = {}) {
         if (isFive(g)) {
           // Table de 5 : totaux individuels ramenés ; sa/sb = 0 ne sert qu'à marquer la partie terminée
           const deals = db.prepare('SELECT pa, pb FROM deals WHERE game_id = ? ORDER BY idx').all(g.id);
-          if (coinche.fiveOver(fivePlayers(g), deals, end)) {
-            const totals = coinche.fiveTotals(fivePlayers(g), deals, !!ev.rounding);
+          if (coinche.fiveOver(fivePlayers(g), deals, end, seatMode(g))) {
+            const totals = coinche.fiveTotals(fivePlayers(g), deals, !!ev.rounding, seatMode(g));
             const scores = Object.fromEntries(Object.entries(totals).map(([id, t]) => [id, t.score]));
             db.prepare('UPDATE games SET sa = 0, sb = 0, scores = ?, finished_at = ? WHERE id = ?').run(JSON.stringify(scores), Date.now(), g.id);
           }

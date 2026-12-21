@@ -66,10 +66,19 @@
   }
 
   // --- Table de 5 : à chaque donne, 4 joueurs jouent en 2 contre 2 et le 5e passe son tour ---
-  // players = [a1, a2, b1, b2, x] (x : 5e joueur). Ordre de rotation [x, a1, b1, b2, a2] : à la donne k,
-  // R[k] passe, R[k+1] et R[k+4] jouent ensemble contre R[k+2] et R[k+3]. Sur 5 donnes, chacun passe une
-  // fois et joue exactement une fois avec chacun des 4 autres ; la 1re donne oppose a1 & a2 à b1 & b2.
-  function fiveSeats(players, idx) {
+  // players = [a1, a2, b1, b2, x] (x : 5e joueur). La 1re donne oppose toujours a1 & a2 à b1 & b2 (x passe).
+  // seats = 'rotate' (partenaires tournants) : ordre de rotation R = [x, a1, b1, b2, a2] ; à la donne k, R[k]
+  //   passe, R[k+1] et R[k+4] jouent ensemble contre R[k+2] et R[k+3]. Sur 5 donnes, chacun passe une fois et
+  //   joue exactement une fois avec chacun des 4 autres (les joueurs changent de place).
+  // seats = 'fixed' (places fixes) : on s'assoit dans l'ordre S = [a1, b1, a2, b2, x] (sens des aiguilles
+  //   d'une montre) et personne ne bouge ; celui qui passe laisse sa place vide et les partenaires sont face
+  //   à face. On joue 2 fois avec chacun de ses 2 vis-à-vis, jamais avec ses voisins.
+  const fixedOrder = ([a1, a2, b1, b2, x]) => [a1, b1, a2, b2, x];
+  function fiveSeats(players, idx, seats = 'rotate') {
+    if (seats === 'fixed') {
+      const S = fixedOrder(players), at = i => S[(idx + i) % 5];
+      return { out: at(4), a: [at(0), at(2)], b: [at(1), at(3)] };
+    }
     const [a1, a2, b1, b2, x] = players;
     const R = [x, a1, b1, b2, a2], at = i => R[(idx + i) % 5];
     return { out: at(0), a: [at(1), at(4)], b: [at(2), at(3)] };
@@ -82,10 +91,10 @@
    * pour être comparables à une table de 4 où chacun joue toutes les donnes.
    * Renvoie { [id]: { raw, played, score } }.
    */
-  function fiveTotals(players, deals, rounding = false) {
+  function fiveTotals(players, deals, rounding = false, seatMode = 'rotate') {
     const t = Object.fromEntries(players.map(id => [id, { raw:0, played:0, score:0 }]));
     deals.forEach((d, idx) => {
-      const seats = fiveSeats(players, idx);
+      const seats = fiveSeats(players, idx, seatMode);
       for (const id of seats.a) { t[id].raw += d.pa; t[id].played++; }
       for (const id of seats.b) { t[id].raw += d.pb; t[id].played++; }
     });
@@ -95,11 +104,11 @@
   }
   // Fin d'une partie à 5 : en donnes, au multiple de 5 ; en points, à la fin d'un tour complet (chacun
   // a passé autant de fois) dès qu'un joueur atteint l'objectif (points ramenés)
-  function fiveOver(players, deals, end) {
+  function fiveOver(players, deals, end, seatMode = 'rotate') {
     const n = deals.length;
     if (end.type === 'rounds') return n >= fiveRounds(end.value);
     if (!n || n % 5) return false;
-    return Object.values(fiveTotals(players, deals)).some(t => t.score >= end.value);
+    return Object.values(fiveTotals(players, deals, false, seatMode)).some(t => t.score >= end.value);
   }
   // Vainqueurs d'une table de 5 : les 2 meilleurs totaux (comme les 2 gagnants d'une table de 4) ;
   // en cas d'égalité avec le 3e, seuls ceux strictement au-dessus du 3e gagnent
@@ -109,7 +118,7 @@
   }
 
   const api = { CAPOT, CONTRACTS, COINCHES, BELOTE, scoreDeal, checkDeal, isOver, split,
-    fiveSeats, fiveRounds, fiveTotals, fiveOver, fiveWinners };
+    fiveSeats, fixedOrder, fiveRounds, fiveTotals, fiveOver, fiveWinners };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Coinche = api;
 })(typeof window === 'undefined' ? globalThis : window);
