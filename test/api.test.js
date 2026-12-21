@@ -545,8 +545,8 @@ test('table de 5 : création, donnes, totaux ramenés, victoires, corrections', 
   ({ data } = await deal(4));
   const done = data.games[0];
   assert.equal(done.sa, 0);
-  // Côté « a » : donne 0 a1 & a2, 1 b1 & x, 2 b2 & a1, 3 a2 & b1, 4 x & b2 → chacun 200 brut sur 4 donnes → 250
-  assert.deepEqual(done.scores, { [a]: 250, [b]: 250, [c]: 250, [d]: 250, [e]: 250 });
+  // Côté « a » : donne 0 a1 & a2, 1 b1 & x, 2 b2 & a1, 3 a2 & b1, 4 x & b2 → chacun 2 × 100 ; rien quand on passe
+  assert.deepEqual(done.scores, { [a]: 200, [b]: 200, [c]: 200, [d]: 200, [e]: 200 });
   assert.equal((await api.call('PUT', `/api/games/${g.id}/score`, { sa: 1, sb: 2, from: [0, 0] })).status, 400);
   // Annuler la dernière donne rouvre la partie
   ({ data } = await api.call('DELETE', `/api/games/${g.id}/deals/last`));
@@ -556,7 +556,7 @@ test('table de 5 : création, donnes, totaux ramenés, victoires, corrections', 
   ({ data } = await api.call('POST', `/api/events/${ev}/players/${e}/replace`, { name: 'Gus', scope: 'all' }));
   const gus = data.players.find(p => p.name === 'Gus').id;
   assert.equal(data.games[0].x, gus);
-  assert.equal(data.games[0].scores[gus], 250);
+  assert.equal(data.games[0].scores[gus], 200);
   assert.ok(!(e in data.games[0].scores));
 });
 
@@ -576,13 +576,33 @@ test('table de 5 en places fixes : réglage de l\'événement, rotation, tables 
   assert.equal(data.games[0].seats, 'fixed');
   // Places A, C, B, D, E : à chaque donne, les partenaires sont face à face ; le camp de A gagne 100
   for (let i = 0; i < 5; i++) ({ data } = await api.call('POST', `/api/games/${g.id}/deals`, { idx: i, taker: 'a', contract: 100, made: true }));
-  // Donnes : E passe (A&B), A passe (C&D), C passe (B&E), B passe (D&A), D passe (E&C) → chacun 200 brut sur 4 → 250
-  assert.deepEqual(data.games[0].scores, { [a]: 250, [b]: 250, [c]: 250, [d]: 250, [e]: 250 });
+  // Donnes : E passe (A&B), A passe (C&D), C passe (B&E), B passe (D&A), D passe (E&C) → chacun 2 × 100
+  assert.deepEqual(data.games[0].scores, { [a]: 200, [b]: 200, [c]: 200, [d]: 200, [e]: 200 });
   // Une table commencée garde son mode
   const g2 = (await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], x: e })).data.games.find(x => x.sa === null);
   await api.call('POST', `/api/games/${g2.id}/deals`, { idx: 0, taker: 'a', contract: 80, made: true });
   ({ data } = await set({ fiveSeats: 'rotate' }));
   assert.equal(data.games.find(x => x.id === g2.id).seats, 'fixed');
+});
+
+test('migration : totaux des tables de 5 recalculés sans points pour celui qui passe', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'belote-')), 'b.db');
+  let api = await start(openDb(file));
+  const ev = await api.addEvent('Soirée');
+  await api.call('PATCH', `/api/events/${ev}`, { settings: { entry: 'deals', endType: 'rounds', endValue: 5, count: 'contract' } });
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const ids = data.players.map(p => p.id);
+  const g = (await api.call('POST', '/api/games', { eventId: ev, a: ids.slice(0, 2), b: ids.slice(2, 4), x: ids[4] })).data.games[0];
+  for (let i = 0; i < 5; i++) await api.call('POST', `/api/games/${g.id}/deals`, { idx: i, taker: 'a', contract: 100, made: true });
+  server.close();
+  // Ancienne version : totaux ramenés (250) enregistrés
+  const raw = new DatabaseSync(file);
+  raw.prepare('UPDATE games SET scores = ? WHERE id = ?').run(JSON.stringify(Object.fromEntries(ids.map(id => [id, 250]))), g.id);
+  raw.close();
+  api = await start(openDb(file));
+  ({ data } = await api.call('GET', `/api/state?event=${ev}`));
+  assert.deepEqual(Object.values(data.games[0].scores), [200, 200, 200, 200, 200]);
 });
 
 test('planification : tables de 5 au lieu du repos', async () => {

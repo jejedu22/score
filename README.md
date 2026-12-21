@@ -114,9 +114,8 @@ tour ; la rotation est automatique (sur 5 donnes, chacun passe une fois et joue 
 - Elle se joue toujours sur la feuille de points (donne par donne), même si l'événement est en score final.
 - Fin de partie : en nombre de donnes, multiple de 5 le plus proche du réglage (8 → 10) ; en points, à la fin
   d'un tour de 5 donnes dès qu'un joueur atteint l'objectif.
-- Points de chaque joueur ramenés au nombre de donnes de la partie (points des donnes jouées × donnes de la
-  partie ÷ donnes jouées), pour être comparables à une table de 4. Les 2 meilleurs totaux marquent une
-  victoire (en cas d'égalité avec le 3e, seuls ceux au-dessus gagnent).
+- Chacun marque les points de son camp sur les donnes qu'il joue ; celui qui passe ne marque rien. Les 2
+  meilleurs totaux marquent une victoire (en cas d'égalité avec le 3e, seuls ceux au-dessus gagnent).
 - Correction : annuler la dernière donne sur la feuille rouvre la partie.
 - Paramètre de l'événement « Tables de 5 » : **partenaires tournants** (les joueurs changent de place ; chacun
   joue une fois avec chacun des 4 autres) ou **places fixes** (la feuille impose l'ordre des places, dans le sens

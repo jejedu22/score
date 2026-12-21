@@ -78,14 +78,13 @@ test('table de 5 : rotation, chacun passe une fois et joue une fois avec chacun'
   assert.deepEqual(C.fiveSeats(P, 5), C.fiveSeats(P, 0));   // le cycle recommence
 });
 
-test('table de 5 : points ramenés, fin de partie, vainqueurs', () => {
+test('table de 5 : celui qui passe ne marque rien, fin de partie, vainqueurs', () => {
   const P = ['a1', 'a2', 'b1', 'b2', 'x'];
   // Donne 0 : a1 & a2 marquent 100 ; donne 1 : b1 & x marquent 200 (a1 passe)
   const t = C.fiveTotals(P, [{ pa: 100, pb: 0 }, { pa: 200, pb: 0 }]);
-  assert.deepEqual(t.a1, { raw: 100, played: 1, score: 200 });   // 1 donne jouée sur 2 → × 2
-  assert.deepEqual(t.x, { raw: 200, played: 1, score: 400 });
+  assert.deepEqual(t.a1, { raw: 100, played: 1, score: 100 });   // a1 passe la donne 1 : rien de plus
+  assert.deepEqual(t.x, { raw: 200, played: 1, score: 200 });    // x passe la donne 0 : rien
   assert.deepEqual(t.a2, { raw: 100, played: 2, score: 100 });
-  assert.equal(C.fiveTotals(P, [{ pa: 85, pb: 0 }, { pa: 0, pb: 0 }, { pa: 0, pb: 0 }], true).a1.score, 130);   // 85 × 3 ÷ 2 = 127,5 → 130
   // Fin en donnes : multiple de 5 le plus proche
   assert.deepEqual([C.fiveRounds(8), C.fiveRounds(12), C.fiveRounds(13), C.fiveRounds(2)], [10, 10, 15, 5]);
   const deals = n => Array.from({ length: n }, () => ({ pa: 100, pb: 60 }));

@@ -97,9 +97,17 @@ function openDb(dbPath) {
   addColumn('games', 'ko', 'INTEGER');    // phase finale : nombre d'équipes du tour (8 = quarts)
   addColumn('games', 'slot', 'INTEGER');  // phase finale : position du match dans le tableau
   addColumn('games', 'x1', 'TEXT REFERENCES players(id)');   // table de 5 : 5e joueur (un joueur passe à chaque donne)
-  addColumn('games', 'scores', 'TEXT');
+  addColumn('games', 'scores', 'TEXT');   // table de 5 terminée : total de chaque joueur (JSON { id: points })
   addColumn('games', 'seats', 'TEXT');    // table de 5 : 'fixed' (places fixes) ou NULL (partenaires tournants)
-  addColumn('events', 'five_seats', "TEXT NOT NULL DEFAULT 'rotate'");   // tables de 5 : 'rotate' ou 'fixed'   // table de 5 terminée : totaux individuels ramenés (JSON { id: points })
+  addColumn('events', 'five_seats', "TEXT NOT NULL DEFAULT 'rotate'");   // tables de 5 : 'rotate' ou 'fixed'
+  // Tables de 5 terminées : totaux recalculés depuis les donnes (celui qui passe ne marque rien ; les
+  // premières versions ramenaient les points au nombre de donnes). Sans effet si déjà à jour.
+  for (const g of db.prepare('SELECT id, a1, a2, b1, b2, x1, seats, scores FROM games WHERE scores IS NOT NULL').all()) {
+    const deals = db.prepare('SELECT pa, pb FROM deals WHERE game_id = ? ORDER BY idx').all(g.id);
+    const totals = coinche.fiveTotals([g.a1, g.a2, g.b1, g.b2, g.x1], deals, g.seats ?? 'rotate');
+    const scores = JSON.stringify(Object.fromEntries(Object.entries(totals).map(([id, t]) => [id, t.score])));
+    if (scores !== g.scores) db.prepare('UPDATE games SET scores = ? WHERE id = ?').run(scores, g.id);
+  }
   addColumn('events', 'mode', "TEXT NOT NULL DEFAULT 'individual'");   // 'individual' ou 'team'
   addColumn('events', 'closed_at', 'INTEGER');
   addColumn('events', 'groups', 'INTEGER');    // tournoi : nombre de poules (NULL = pas de tournoi)
@@ -854,10 +862,10 @@ function createApp(db, options = {}) {
           deal.contract === coinche.CAPOT || settings.count === 'contract' ? null : deal.points, made ? 1 : 0, pa, pb, Date.now());
         const end = { type: ev.end_type, value: ev.end_value };
         if (isFive(g)) {
-          // Table de 5 : totaux individuels ramenés ; sa/sb = 0 ne sert qu'à marquer la partie terminée
+          // Table de 5 : total de chaque joueur ; sa/sb = 0 ne sert qu'à marquer la partie terminée
           const deals = db.prepare('SELECT pa, pb FROM deals WHERE game_id = ? ORDER BY idx').all(g.id);
           if (coinche.fiveOver(fivePlayers(g), deals, end, seatMode(g))) {
-            const totals = coinche.fiveTotals(fivePlayers(g), deals, !!ev.rounding, seatMode(g));
+            const totals = coinche.fiveTotals(fivePlayers(g), deals, seatMode(g));
             const scores = Object.fromEntries(Object.entries(totals).map(([id, t]) => [id, t.score]));
             db.prepare('UPDATE games SET sa = 0, sb = 0, scores = ?, finished_at = ? WHERE id = ?').run(JSON.stringify(scores), Date.now(), g.id);
           }
