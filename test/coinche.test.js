@@ -62,3 +62,40 @@ test('fin de partie : en points ou en nombre de donnes, pas d’égalité en pha
   assert.equal(C.isOver(500, 500, 4, rounds), true);           // égalité admise hors phase finale
   assert.equal(C.isOver(500, 500, 4, rounds, true), false);    // phase finale : donne supplémentaire
 });
+
+test('table de 5 : rotation, chacun passe une fois et joue une fois avec chacun', () => {
+  const P = ['a1', 'a2', 'b1', 'b2', 'x'];
+  assert.deepEqual(C.fiveSeats(P, 0), { out: 'x', a: ['a1', 'a2'], b: ['b1', 'b2'] });
+  const outs = new Set(), pairs = new Set();
+  for (let k = 0; k < 5; k++) {
+    const s = C.fiveSeats(P, k);
+    outs.add(s.out);
+    assert.deepEqual(new Set([s.out, ...s.a, ...s.b]).size, 5);
+    for (const t of [s.a, s.b]) pairs.add([...t].sort().join('|'));
+  }
+  assert.equal(outs.size, 5);
+  assert.equal(pairs.size, 10);
+  assert.deepEqual(C.fiveSeats(P, 5), C.fiveSeats(P, 0));   // le cycle recommence
+});
+
+test('table de 5 : points ramenés, fin de partie, vainqueurs', () => {
+  const P = ['a1', 'a2', 'b1', 'b2', 'x'];
+  // Donne 0 : a1 & a2 marquent 100 ; donne 1 : b1 & x marquent 200 (a1 passe)
+  const t = C.fiveTotals(P, [{ pa: 100, pb: 0 }, { pa: 200, pb: 0 }]);
+  assert.deepEqual(t.a1, { raw: 100, played: 1, score: 200 });   // 1 donne jouée sur 2 → × 2
+  assert.deepEqual(t.x, { raw: 200, played: 1, score: 400 });
+  assert.deepEqual(t.a2, { raw: 100, played: 2, score: 100 });
+  assert.equal(C.fiveTotals(P, [{ pa: 85, pb: 0 }, { pa: 0, pb: 0 }, { pa: 0, pb: 0 }], true).a1.score, 130);   // 85 × 3 ÷ 2 = 127,5 → 130
+  // Fin en donnes : multiple de 5 le plus proche
+  assert.deepEqual([C.fiveRounds(8), C.fiveRounds(12), C.fiveRounds(13), C.fiveRounds(2)], [10, 10, 15, 5]);
+  const deals = n => Array.from({ length: n }, () => ({ pa: 100, pb: 60 }));
+  assert.equal(C.fiveOver(P, deals(9), { type: 'rounds', value: 8 }), false);
+  assert.equal(C.fiveOver(P, deals(10), { type: 'rounds', value: 8 }), true);
+  // Fin en points : seulement en fin de tour complet (multiple de 5 donnes)
+  assert.equal(C.fiveOver(P, deals(6), { type: 'points', value: 100 }), false);
+  assert.equal(C.fiveOver(P, deals(5), { type: 'points', value: 100 }), true);
+  assert.equal(C.fiveOver(P, deals(5), { type: 'points', value: 1000 }), false);
+  // Vainqueurs : les 2 meilleurs ; égalité avec le 3e → seuls ceux au-dessus
+  assert.deepEqual(C.fiveWinners({ a: 900, b: 700, c: 500, d: 100, e: 0 }), ['a', 'b']);
+  assert.deepEqual(C.fiveWinners({ a: 900, b: 700, c: 700, d: 100, e: 0 }), ['a']);
+});

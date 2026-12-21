@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { plan, pairKey } = require('../planner');
+const { plan: planAny, pairKey } = require('../planner');
+// Tests historiques : tables de 4 et joueurs au repos (sans tables de 5)
+const plan = (p, r, past, rng = Math.random) => planAny(p, r, past, rng, { fives: false });
 
 const players = n => Array.from({ length: n }, (_, i) => `p${i}`);
 const partners = rounds => rounds.flatMap(r => r.tables.flatMap(([a1, a2, b1, b2]) => [pairKey(a1, a2), pairKey(b1, b2)]));
@@ -49,4 +51,28 @@ test('repos répartis équitablement, en tenant compte des repos passés', () =>
   // p0 et p1 se sont déjà reposés : ils jouent le tour suivant
   const { rounds } = plan(players(6), 1, { games: [], rests: ['p0', 'p1'] });
   assert.ok(!rounds[0].rest.includes('p0') && !rounds[0].rest.includes('p1'));
+});
+
+test('tables de 5 au lieu du repos quand c’est possible', () => {
+  for (const [n, fives, rest] of [[5, 1, 0], [6, 0, 2], [7, 0, 3], [9, 1, 0], [10, 2, 0], [11, 0, 3], [13, 1, 0], [14, 2, 0], [15, 3, 0], [19, 3, 0]]) {
+    const { rounds } = planAny(players(n), 3);
+    for (const r of rounds) {
+      const seen = [...r.tables.flat(), ...r.rest];
+      assert.equal(new Set(seen).size, n, `${n} joueurs`);
+      assert.equal(seen.length, n);
+      assert.equal(r.tables.filter(t => t.length === 5).length, fives, `${n} joueurs : tables de 5`);
+      assert.equal(r.rest.length, rest, `${n} joueurs : repos`);
+    }
+  }
+});
+
+test('tables de 5 réparties entre les joueurs, en tenant compte du passé', () => {
+  // 9 joueurs, 9 tours : 45 places à 5 → chacun 5 fois
+  const count = {};
+  for (const r of planAny(players(9), 9).rounds) for (const t of r.tables) if (t.length === 5) for (const id of t) count[id] = (count[id] ?? 0) + 1;
+  assert.deepEqual(Object.values(count), Array(9).fill(5));
+  // p0 à p4 étaient déjà à une table de 5 : au tour suivant, la table de 5 en prend au plus un
+  const past = { games: [['p0', 'p1', 'p2', 'p3', 'p4'], ['p5', 'p6', 'p7', 'p8']], rests: [] };
+  const next = planAny(players(9), 1, past).rounds[0].tables.find(t => t.length === 5);
+  assert.ok(next.filter(id => ['p0', 'p1', 'p2', 'p3', 'p4'].includes(id)).length <= 1);
 });

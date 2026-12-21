@@ -130,7 +130,7 @@ test('planification : tours, repos, tour en cours, matchs à la main, suppressio
   const api = await start();
   const ids = await Promise.all(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map(n => api.addPlayer(n)));
   const eventId = await api.addEvent('Tournoi');
-  const planFor = body => api.call('POST', `/api/events/${eventId}/plan`, body);
+  const planFor = body => api.call('POST', `/api/events/${eventId}/plan`, { fives: false, ...body });   // repos plutôt que tables de 5
 
   assert.equal((await planFor({ players: ids.slice(0, 3), rounds: 2 })).status, 400);
   assert.equal((await planFor({ players: ids, rounds: 0 })).status, 400);
@@ -506,7 +506,7 @@ test('remplacer un joueur : équipes et tours planifiés', async () => {
   const ev = await api.addEvent('Soirée');
   let data;
   for (const n of ['A', 'B', 'C', 'D', 'E']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
-  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { rounds: 2, players: data.players.map(p => p.id) }));
+  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { rounds: 2, players: data.players.map(p => p.id), fives: false }));
   assert.equal(data.rests.length, 2);
   const rester = data.rests[0].playerId;
   ({ data } = await api.call('POST', `/api/events/${ev}/players/${rester}/replace`, { name: 'Zoé' }));
@@ -521,6 +521,59 @@ test('remplacer un joueur : équipes et tours planifiés', async () => {
   ({ data } = await api.call('POST', `/api/events/${tev}/teams`, { name: 'Les As', players: [a, b] }));
   ({ data } = await api.call('POST', `/api/events/${tev}/players/${a}/replace`, { name: 'Zoé' }));
   assert.deepEqual(data.teams.find(t => t.eventId === tev).players, [z, b]);
+});
+
+test('table de 5 : création, donnes, totaux ramenés, victoires, corrections', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Soirée');
+  await api.call('PATCH', `/api/events/${ev}`, { settings: { entry: 'deals', endType: 'rounds', endValue: 4, count: 'contract' } });
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E', 'F']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const [a, b, c, d, e, f] = ['A', 'B', 'C', 'D', 'E', 'F'].map(n => data.players.find(p => p.name === n).id);
+  const create = body => api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], ...body });
+  assert.equal((await create({ x: a })).status, 400);                            // joueur en double
+  assert.equal((await create({ x: e, sa: 100, sb: 50 })).status, 400);           // pas de score direct
+  ({ data } = await create({ x: e }));
+  const g = data.games[0];
+  assert.equal(g.x, e);
+  assert.equal((await create({ a: [e, f], b: [a, b] })).status, 409);            // E joue déjà (table de 5)
+  assert.equal((await api.call('PATCH', `/api/games/${g.id}`, { sa: 100, sb: 50 })).status, 400);
+  // 5 donnes (4 en réglage → 5) : l'équipe « a » de chaque donne réussit 100
+  const deal = idx => api.call('POST', `/api/games/${g.id}/deals`, { idx, taker: 'a', contract: 100, made: true });
+  for (let i = 0; i < 4; i++) { const r = await deal(i); assert.equal(r.status, 200, JSON.stringify(r.data)); data = r.data; }
+  assert.equal(data.games[0].sa, null);
+  ({ data } = await deal(4));
+  const done = data.games[0];
+  assert.equal(done.sa, 0);
+  // Côté « a » : donne 0 a1 & a2, 1 b1 & x, 2 b2 & a1, 3 a2 & b1, 4 x & b2 → chacun 200 brut sur 4 donnes → 250
+  assert.deepEqual(done.scores, { [a]: 250, [b]: 250, [c]: 250, [d]: 250, [e]: 250 });
+  assert.equal((await api.call('PUT', `/api/games/${g.id}/score`, { sa: 1, sb: 2, from: [0, 0] })).status, 400);
+  // Annuler la dernière donne rouvre la partie
+  ({ data } = await api.call('DELETE', `/api/games/${g.id}/deals/last`));
+  assert.deepEqual([data.games[0].sa, data.games[0].scores], [null, null]);
+  ({ data } = await deal(4));
+  // Remplacement « partout » : le total suit le joueur
+  ({ data } = await api.call('POST', `/api/events/${ev}/players/${e}/replace`, { name: 'Gus', scope: 'all' }));
+  const gus = data.players.find(p => p.name === 'Gus').id;
+  assert.equal(data.games[0].x, gus);
+  assert.equal(data.games[0].scores[gus], 250);
+  assert.ok(!(e in data.games[0].scores));
+});
+
+test('planification : tables de 5 au lieu du repos', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Soirée');
+  let data;
+  for (const n of 'ABCDEFGHI') ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const players = data.players.map(p => p.id);
+  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { players, rounds: 2 }));
+  assert.equal(data.rests.length, 0);
+  assert.equal(data.games.length, 4);
+  assert.deepEqual(data.games.filter(g => g.round === 1).map(g => !!g.x).sort(), [false, true]);
+  ({ data } = await api.call('DELETE', `/api/events/${ev}/plan`));
+  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { players, rounds: 1, fives: false }));
+  assert.equal(data.rests.length, 1);
+  assert.ok(data.games.every(g => !g.x));
 });
 
 test('équipes sans joueurs : un nom suffit, matchs et tournoi', async () => {
@@ -675,7 +728,7 @@ test('migration : base avec événements mais sans matchs en cours', async () =>
   const { data } = await call('GET', '/api/state');
   assert.deepEqual(data.events.map(e => e.name), ['Noël']);
   assert.deepEqual(data.games, [{ id: '1111111111', eventId: 'eeeeeeeeee', a: ['aaaaaaaaaa', 'bbbbbbbbbb'],
-    b: ['cccccccccc', 'dddddddddd'], sa: 100, sb: 60, table: null, round: null, finishedAt: 7,
+    b: ['cccccccccc', 'dddddddddd'], x: null, scores: null, sa: 100, sb: 60, table: null, round: null, finishedAt: 7,
     teamA: null, teamB: null, stage: null, grp: null, ko: null, slot: null }]);
   // Un match en cours peut être créé après migration
   assert.equal((await call('POST', '/api/games', { eventId: 'eeeeeeeeee', a: ['aaaaaaaaaa', 'bbbbbbbbbb'],
