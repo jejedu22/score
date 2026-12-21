@@ -118,6 +118,11 @@ tour ; la rotation est automatique (sur 5 donnes, chacun passe une fois et joue 
   partie ÷ donnes jouées), pour être comparables à une table de 4. Les 2 meilleurs totaux marquent une
   victoire (en cas d'égalité avec le 3e, seuls ceux au-dessus gagnent).
 - Correction : annuler la dernière donne sur la feuille rouvre la partie.
+- Paramètre de l'événement « Tables de 5 » : **partenaires tournants** (les joueurs changent de place ; chacun
+  joue une fois avec chacun des 4 autres) ou **places fixes** (la feuille impose l'ordre des places, dans le sens
+  des aiguilles d'une montre, avec un plan de table ; celui qui passe laisse sa place vide, les partenaires sont
+  face à face : on joue 2 fois avec chacun de ses 2 vis-à-vis, jamais avec ses voisins). Une table de 5 déjà
+  commencée garde son mode si le réglage change.
 
 **Modifier une partie enregistrée** : bouton « Modifier » dans l'historique (organisateur). Partie individuelle :
 joueurs et score ; table de 5 : joueurs (chacun reprend la place et les points de celui qu'il remplace, les

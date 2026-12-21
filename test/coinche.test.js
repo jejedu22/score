@@ -99,3 +99,23 @@ test('table de 5 : points ramenés, fin de partie, vainqueurs', () => {
   assert.deepEqual(C.fiveWinners({ a: 900, b: 700, c: 500, d: 100, e: 0 }), ['a', 'b']);
   assert.deepEqual(C.fiveWinners({ a: 900, b: 700, c: 700, d: 100, e: 0 }), ['a']);
 });
+
+test('table de 5 en places fixes : vis-à-vis, chacun passe une fois', () => {
+  const P = ['a1', 'a2', 'b1', 'b2', 'x'];
+  assert.deepEqual(C.fixedOrder(P), ['a1', 'b1', 'a2', 'b2', 'x']);
+  assert.deepEqual(C.fiveSeats(P, 0, 'fixed'), { out: 'x', a: ['a1', 'a2'], b: ['b1', 'b2'] });
+  const S = C.fixedOrder(P), outs = new Set(), pairs = {};
+  for (let k = 0; k < 5; k++) {
+    const s = C.fiveSeats(P, k, 'fixed');
+    outs.add(s.out);
+    // Partenaires face à face : jamais voisins autour de la table
+    for (const [x, y] of [s.a, s.b]) {
+      const gap = Math.abs(S.indexOf(x) - S.indexOf(y));
+      assert.ok(gap === 2 || gap === 3, `${x} et ${y} ne doivent pas être voisins`);
+      const k2 = [x, y].sort().join('|');
+      pairs[k2] = (pairs[k2] ?? 0) + 1;
+    }
+  }
+  assert.equal(outs.size, 5);
+  assert.deepEqual(Object.values(pairs), Array(5).fill(2));   // 5 paires de vis-à-vis, 2 fois chacune
+});
