@@ -119,3 +119,7 @@ tour ; la rotation est automatique (sur 5 donnes, chacun passe une fois et joue 
   victoire (en cas d'égalité avec le 3e, seuls ceux au-dessus gagnent).
 - Correction : annuler la dernière donne sur la feuille rouvre la partie.
 
+**Modifier une partie enregistrée** : bouton « Modifier » dans l'historique (organisateur). Partie individuelle :
+joueurs et score ; table de 5 : joueurs (chacun reprend la place et les points de celui qu'il remplace, les
+donnes se corrigent sur la feuille) ; en équipes et en tournoi : score seulement (les joueurs viennent des équipes).
+

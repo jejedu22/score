@@ -729,7 +729,7 @@ function viewRanking() {
       ${gameDeals(g).length ? `<br><span class="muted" style="font-size:13px">${gameDeals(g).length} donnes ·</span>
         <button class="link" style="padding:0;font-size:13px" onclick="openSheet('${g.id}')">feuille de points</button>` : ''}</div>
       ${isClosed(ev) || !isOrganizer() ? '' : `<div class="actions">
-      ${isFive(g) ? '' : `<button class="link" onclick="startFix('${g.id}')">Corriger</button>`}
+      ${isFive(g) && !canEditPlayers(ev, g) ? '' : `<button class="link" onclick="startFix('${g.id}')">Modifier</button>`}
       ${g.stage ? '' : `<button class="ghost" onclick="delGame('${g.id}')">Supprimer</button>`}</div>`}</div>`).join('');
   const deals = dealStatsTable(ev, eventGames(ev));   // donnes des parties terminées et en cours
   return closedBanner(ev) + live + main
@@ -1600,33 +1600,57 @@ function finishGame(id) {
     totalOpen.delete(id);
   }, 'Score enregistré');
 }
+// Modifier une partie enregistrée : joueurs (partie individuelle hors tournoi) et score (partie à 4)
+const canEditPlayers = (ev, g) => !isTeamEvent(ev) && !g.stage;
+const FIX_SLOTS = ['a1', 'a2', 'b1', 'b2', 'x'];
 function fixRow(g) {
-  const f = fix[g.id];
+  const f = fix[g.id], ev = currentEvent();
   const input = (k, team) => `<input type="number" inputmode="numeric" min="0" step="${scoreStep()}" aria-label="Points ${team}"
     value="${f[k]}" oninput="fix['${g.id}'].${k}=this.value" onchange="fix['${g.id}'].${k}=this.value=r10(this.value)">`;
-  return `<div class="game" style="display:block">
-    <div class="side"><span>${side(g, 'a')}</span>${input('sa', 'équipe A')}</div>
-    <div class="side"><span>${side(g, 'b')}</span>${input('sb', 'équipe B')}</div>
+  const slots = FIX_SLOTS.slice(0, isFive(g) ? 5 : 4);
+  // Joueurs proposés : ceux de l'événement et ceux de la partie
+  const pool = [...new Set([...rosterIds(ev), ...gamePlayers(g)])].map(id => ({ id, name:name(id) })).sort(byName);
+  const pick = (k, label) => `<select aria-label="${label}" onchange="fix['${g.id}'].p.${k}=this.value;render()">${pool.map(p =>
+    `<option value="${p.id}" ${f.p[k] === p.id ? 'selected' : ''} ${slots.some(o => o !== k && f.p[o] === p.id) ? 'disabled' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+  const players = f.p
+    ? (isFive(g) ? `<p class="muted" style="margin:0 0 6px">Table de 5 : chaque joueur reprend la place (et les points) de celui qu'il remplace.</p>
+        <div class="grid2">${slots.map((k, i) => `<div class="field"><span>${esc(name(f.fromPlayers[i]))} → </span>${pick(k, `Joueur ${i + 1}`)}</div>`).join('')}</div>`
+      : `<div class="grid2"><div class="team"><b>Équipe A</b>${pick('a1', 'Équipe A, joueur 1')}${pick('a2', 'Équipe A, joueur 2')}${input('sa', 'équipe A')}</div>
+        <div class="team"><b>Équipe B</b>${pick('b1', 'Équipe B, joueur 1')}${pick('b2', 'Équipe B, joueur 2')}${input('sb', 'équipe B')}</div></div>`)
+    : `<div class="side"><span>${side(g, 'a')}</span>${input('sa', 'équipe A')}</div>
+      <div class="side"><span>${side(g, 'b')}</span>${input('sb', 'équipe B')}</div>`;
+  return `<div class="game" style="display:block">${players}
+    ${gameDeals(g).length && !isFive(g) ? '<p class="muted" style="margin:6px 0 0">Les donnes de la feuille restent telles quelles ; le score saisi ici fait foi.</p>' : ''}
     <div class="err">${esc(f.err ?? '')}</div>
-    <div class="row"><button class="btn" onclick="saveFix('${g.id}')">Enregistrer la correction</button>
+    <div class="row"><button class="btn" onclick="saveFix('${g.id}')">Enregistrer</button>
     <button class="link fit" onclick="delete fix['${g.id}'];render()">Annuler</button></div></div>`;
 }
 function startFix(id) {
   const g = state.games.find(g => g.id === id);
   if (!g) return;
-  fix[id] = { sa:String(g.sa), sb:String(g.sb), from:[g.sa, g.sb] };
+  const ids = isFive(g) ? fiveIds(g) : [...g.a, ...g.b];
+  fix[id] = { sa:String(g.sa), sb:String(g.sb), from:[g.sa, g.sb], fromPlayers:ids,
+    p:canEditPlayers(currentEvent(), g) ? Object.fromEntries(ids.map((pid, i) => [FIX_SLOTS[i], pid])) : null };
   render();
 }
 function saveFix(id) {
-  const f = fix[id];
-  const scores = checkScores(f.sa, f.sb);
-  if (!scores || typeof scores === 'string') { f.err = scores || 'Saisissez les deux scores.'; return render(); }
-  if (scores.sa === f.from[0] && scores.sb === f.from[1]) { delete fix[id]; return render(); }
+  const f = fix[id], g = state.games.find(x => x.id === id);
+  const body = {};
+  if (!isFive(g)) {
+    const scores = checkScores(f.sa, f.sb);
+    if (!scores || typeof scores === 'string') { f.err = scores || 'Saisissez les deux scores.'; return render(); }
+    Object.assign(body, scores, { from:f.from });
+  }
+  const ids = f.p ? FIX_SLOTS.slice(0, f.fromPlayers.length).map(k => f.p[k]) : null;
+  if (ids && new Set(ids).size !== ids.length) { f.err = 'Un joueur ne peut pas occuper deux places.'; return render(); }
+  const playersChanged = ids && ids.join() !== f.fromPlayers.join();
+  if (playersChanged) Object.assign(body, { a:ids.slice(0, 2), b:ids.slice(2, 4), ...(isFive(g) ? { x:ids[4] } : {}), fromPlayers:f.fromPlayers });
+  if (!playersChanged && (isFive(g) || (body.sa === f.from[0] && body.sb === f.from[1]))) { delete fix[id]; return render(); }
   act(async () => {
-    try { await api('PUT', `games/${id}/score`, { ...scores, from:f.from }); }
-    catch (e) { delete fix[id]; throw e; }   // score changé ailleurs : on réaffiche la valeur à jour
+    try { await api('PUT', `games/${id}/score`, body); }
+    catch (e) { delete fix[id]; throw e; }   // partie changée ailleurs : on réaffiche la version à jour
     delete fix[id];
-  }, 'Score corrigé');
+  }, 'Partie modifiée');
 }
 function cancelGame(id) {
   const g = state.games.find(g => g.id === id);

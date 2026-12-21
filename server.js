@@ -782,17 +782,44 @@ function createApp(db, options = {}) {
     'PUT /api/games/:id/score': ({ params, body }) => {
       const g = gameOf(params.id);
       const ev = assertOpen(getEvent(g.event_id));
-      const scores = parseScores(body, !!ev.rounding);
-      if (!scores) throw new HttpError(400, 'Saisissez les deux scores');
       if (g.sa === null) throw new HttpError(409, "Cette partie n'est pas terminée : saisissez son score dans l'onglet Partie.");
-      if (isFive(g)) throw new HttpError(400, 'Table de 5 : corrigez les donnes sur la feuille de points (annuler la dernière donne rouvre la partie).');
-      if (g.stage === 'ko' && scores[0] === scores[1]) throw new HttpError(400, "Pas d'égalité en phase finale : il faut un vainqueur.");
-      // Tournoi : une correction ne doit pas contredire la suite déjà générée
-      assertResultEditable(g, scores);
-      const from = body.from;
-      if (!Array.isArray(from) || from[0] !== g.sa || from[1] !== g.sb)
-        throw new HttpError(409, `Le score a été modifié entre-temps (${g.sa} – ${g.sb}) : vérifiez avant de corriger.`);
-      db.prepare('UPDATE games SET sa = ?, sb = ? WHERE id = ?').run(...scores, params.id);
+      // Joueurs (facultatif) : seulement pour une partie individuelle hors tournoi ; même nombre de joueurs
+      const oldIds = [g.a1, g.a2, g.b1, g.b2, ...(isFive(g) ? [g.x1] : [])];
+      let ids = null;
+      if (body.a !== undefined || body.b !== undefined || body.x !== undefined) {
+        if (ev.mode === 'team' || g.stage) throw new HttpError(400, 'Les joueurs de cette partie viennent des équipes : modifiez plutôt les équipes.');
+        const a = body.a, b = body.b;
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 2 || b.length !== 2) throw new HttpError(400, 'Il faut 2 joueurs par équipe');
+        ids = [...a, ...b, ...(isFive(g) ? [body.x] : [])];
+        if (!ids.every(isId) || new Set(ids).size !== ids.length) throw new HttpError(400, `Il faut ${ids.length} joueurs différents`);
+        if (ids.some(id => !playerName(id))) throw new HttpError(400, 'Joueur inconnu (supprimé depuis un autre appareil ?)');
+        if (!Array.isArray(body.fromPlayers) || body.fromPlayers.join() !== oldIds.join())
+          throw new HttpError(409, 'Les joueurs de cette partie ont été modifiés entre-temps : vérifiez avant de corriger.');
+      }
+      // Score : partie à 4 uniquement (une table de 5 se corrige donne par donne sur sa feuille)
+      let scores = null;
+      if (!isFive(g)) {
+        scores = parseScores(body, !!ev.rounding);
+        if (!scores) throw new HttpError(400, 'Saisissez les deux scores');
+        if (g.stage === 'ko' && scores[0] === scores[1]) throw new HttpError(400, "Pas d'égalité en phase finale : il faut un vainqueur.");
+        // Tournoi : une correction ne doit pas contredire la suite déjà générée
+        assertResultEditable(g, scores);
+        const from = body.from;
+        if (!Array.isArray(from) || from[0] !== g.sa || from[1] !== g.sb)
+          throw new HttpError(409, `Le score a été modifié entre-temps (${g.sa} – ${g.sb}) : vérifiez avant de corriger.`);
+      } else if (!ids) throw new HttpError(400, 'Table de 5 : corrigez les donnes sur la feuille de points (annuler la dernière donne rouvre la partie).');
+      transaction(() => {
+        if (scores) db.prepare('UPDATE games SET sa = ?, sb = ? WHERE id = ?').run(...scores, g.id);
+        if (ids) {
+          db.prepare('UPDATE games SET a1 = ?, a2 = ?, b1 = ?, b2 = ?, x1 = ? WHERE id = ?').run(ids[0], ids[1], ids[2], ids[3], ids[4] ?? null, g.id);
+          // Table de 5 : chaque total suit la place du joueur
+          if (g.scores) {
+            const old = JSON.parse(g.scores);
+            db.prepare('UPDATE games SET scores = ? WHERE id = ?').run(JSON.stringify(Object.fromEntries(ids.map((id, i) => [id, old[oldIds[i]] ?? 0]))), g.id);
+          }
+          enroll(g.event_id, ids);
+        }
+      });
       return getState();
     },
 
