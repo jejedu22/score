@@ -268,12 +268,14 @@ function renderTable() {
     return;
   }
   if (v.status === 'waiting') {
-    const missing = v.seats.filter(s => !s.joined).map(s => s.name);
-    html += `<div class="panel"><h2>En attente des joueurs</h2><p style="margin:0">La première donne commence dès que les 4 joueurs ont ouvert la table.
-      Manque : <b>${esc(missing.join(', '))}</b>.</p>
+    const missing = v.seats.map((s, i) => ({ ...s, i })).filter(s => !s.joined && !s.robot);
+    html += `<div class="panel"><h2>En attente des joueurs</h2><p style="margin:0">La première donne commence dès que les 4 places sont tenues :
+      chaque joueur ouvre la table, ou un robot le remplace.</p>
+      ${missing.map(s => `<div class="row" style="margin-top:8px"><span class="grow">Manque <b>${esc(s.name)}</b></span>
+        ${v.me !== null ? `<button class="ghost" onclick="robot(${s.i}, true)">🤖 Robot à sa place</button>` : ''}</div>`).join('')}
       <p style="margin:8px 0 0"><button class="ghost" onclick="share()">Partager le lien de la table</button></p></div>`;
   }
-  html += contractHtml() + tableHtml() + actionsHtml() + handHtml() + historyHtml();
+  html += contractHtml() + tableHtml() + actionsHtml() + handHtml() + robotsHtml() + historyHtml();
   app.innerHTML = html;
 }
 function contractHtml() {
@@ -288,10 +290,11 @@ function tableHtml() {
   const seats = v.seats.map((s, i) => {
     const turn = v.status === 'playing' && v.turn === i;
     const bubble = lastBid(i);
-    return `<div class="seat s${rel(i)} ${turn ? 'turn' : ''}"><span class="who"><span class="dot ${s.online ? 'on' : ''}" title="${s.online ? 'connecté' : 'déconnecté'}"></span>
+    return `<div class="seat s${rel(i)} ${turn ? 'turn' : ''}"><span class="who">${s.robot ? '<span title="Un robot joue pour ce joueur">🤖</span>'
+      : `<span class="dot ${s.online ? 'on' : ''}" title="${s.online ? 'connecté' : 'déconnecté'}"></span>`}
       ${esc(s.name)}${v.dealer === i ? ' <span class="dealer" title="Donneur">D</span>' : ''}</span>
       ${bubble ? `<span class="bubble">${esc(bubble)}</span>` : ''}
-      ${v.counts && rel(i) !== 0 && v.phase === 'playing' ? `<span class="muted" style="display:block;font-size:12px">${v.counts[i]} cartes</span>` : ''}</div>`;
+      ${v.counts && rel(i) !== 0 && v.phase === 'playing' ? `<span class="muted" style="display:block;font-size:12px">${v.counts[i]} carte${v.counts[i] > 1 ? "s" : ""}</span>` : ''}</div>`;
   }).join('');
   let center = '';
   if (v.trick?.length) center = `<div class="center">${v.trick.map(p => cardHtml(p.card, 'c' + rel(p.seat))).join('')}</div>`;
@@ -314,7 +317,7 @@ function actionsHtml() {
       <details style="margin-top:8px"><summary>Mains de départ</summary>${(v.start ?? []).map((h, i) => `<div style="margin:6px 0 0">${esc(v.seats[i].name)}<div class="mini">${h.map(c => cardHtml(c)).join('')}</div></div>`).join('')}</details></div>`;
   }
   if (v.status !== 'playing') return '';
-  if (v.phase === 'bidding' && v.options) {
+  if (v.phase === 'bidding' && v.options && !v.seats[v.me].robot) {
     const o = v.options;
     if (o.surcoinche) return `<div class="panel"><h2>Vous êtes coinchés</h2><div class="row">
       <button class="btn" onclick="act({type:'surcoinche'})">Surcoincher</button><button class="ghost" onclick="act({type:'pass'})">Passer</button></div></div>`;
@@ -334,6 +337,25 @@ function actionsHtml() {
   return `<p style="text-align:center;margin:0 0 4px">${mine ? (v.phase === 'bidding' ? '<b>À vous de parler</b>' : '<b>À vous de jouer</b> : touchez une carte, puis touchez-la à nouveau pour la poser')
     : `${v.phase === 'bidding' ? 'Parole à' : 'Au tour de'} ${esc(whose.name)}${off}`}</p>`;
 }
+// Robots : remplacer un joueur déconnecté, rendre une place, laisser un robot jouer pour soi
+function robotsHtml() {
+  const v = view;
+  if (v.me === null || v.status === 'waiting') return '';
+  const rows = [];
+  if (v.seats[v.me].robot) rows.push(`<div class="row"><span class="grow">🤖 Un robot joue à votre place.</span>
+    <button class="btn" onclick="robot(${v.me}, false)">Reprendre la main</button></div>`);
+  v.seats.forEach((s, i) => {
+    if (i === v.me) return;
+    if (s.robot) rows.push(`<div class="row"><span class="grow">🤖 Robot pour ${esc(s.name)}</span>
+      <button class="ghost" onclick="robot(${i}, false)">Retirer</button></div>`);
+    else if (!s.online) rows.push(`<div class="row"><span class="grow">${esc(s.name)} est déconnecté</span>
+      <button class="ghost" onclick="robot(${i}, true)">🤖 Robot à sa place</button></div>`);
+  });
+  const self = v.seats[v.me].robot ? '' : `<p style="margin:${rows.length ? '8px' : '0'} 0 0"><button class="link" onclick="if(confirm('Un robot jouera pour vous jusqu\'à votre retour sur cette table. Continuer ?'))robot(${v.me}, true)">Je dois m'absenter : un robot joue pour moi</button></p>`;
+  return `<div class="panel">${rows.join('<div style="height:6px"></div>')}${self}
+    ${rows.length ? '<p class="muted" style="margin:6px 0 0;font-size:13px">Un joueur qui rouvre la table reprend automatiquement sa place ; ses résultats comptent pour lui.</p>' : ''}</div>`;
+}
+function robot(seat, on) { act({ type:'robot', seat, on }); }
 function handHtml() {
   const v = view;
   if (!v.hand) return '';
@@ -354,7 +376,7 @@ function historyHtml() {
 }
 function tapCard(c) {
   const v = view;
-  if (!(v.phase === 'playing' && v.turn === v.me)) return;
+  if (!(v.phase === 'playing' && v.turn === v.me) || v.seats[v.me]?.robot) return;
   if (!v.playable.includes(c)) return toast('Cette carte n\'est pas autorisée.', true);
   if (selected !== c) { selected = c; return renderTable(); }
   selected = null;

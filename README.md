@@ -164,6 +164,12 @@ cumul et statistiques suivent). Deuxième service du même dépôt (`jeu/`), mê
   cartes. Un joueur déconnecté met la table en attente de son retour. Après chaque donne : « Donne suivante »
   quand les 4 sont prêts, ou automatiquement après 20 s. La partie s'arrête selon les réglages de l'événement.
   Tables de 4 seulement (pas de table de 5 en ligne).
+- **Robots** : une place vide peut être confiée à un robot (« 🤖 Robot à sa place » par un joueur de la table,
+  ou par l'organisateur avec le code), par exemple pour un joueur absent ou déconnecté, ou un joueur « Robot »
+  ajouté exprès pour compléter une table. Un joueur peut aussi laisser un robot jouer pour lui le temps de
+  s'absenter. Dès qu'il rouvre la table, le joueur reprend la main ; les résultats comptent pour lui.
+  Le robot joue honnêtement (il ne voit que sa main et les cartes jouées) : il annonce selon la valeur de sa
+  main, tire les atouts quand il a pris, charge quand son partenaire est maître et prend au moindre coût.
 
 **Règles du jeu en ligne**
 - Enchères de 80 à 160 (par 10) et capot ; atout pique, cœur, carreau, trèfle, **tout atout** ou **sans atout** ;
