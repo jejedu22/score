@@ -12,9 +12,9 @@ afterEach(async () => {
 });
 const seeded = seed => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
 
-async function setup({ pin } = {}) {
+async function setup({ pin, robotMs = 5 } = {}) {
   const scoreUrl = await listen(score.createApp(score.openDb(':memory:'), { adminPin: pin }));
-  const base = await listen(jeu.createApp(jeu.openDb(':memory:'), { scoreUrl, adminPin: pin, rng: seeded(42), nextDealMs: 30 }));
+  const base = await listen(jeu.createApp(jeu.openDb(':memory:'), { scoreUrl, adminPin: pin, rng: seeded(42), nextDealMs: 30, robotMs }));
   const S = async (method, url, body) => {
     const r = await fetch(scoreUrl + url, { method, headers: { 'Content-Type': 'application/json', ...(pin ? { 'X-Admin-Pin': pin } : {}) },
       body: body && JSON.stringify(body) });
@@ -179,6 +179,71 @@ test('partie en ligne : 4 téléphones, cartes privées, enchères, jeu, donnes 
   assert.notEqual(st.games.find(g => g.id === gameId).sa, null);
   assert.equal((await phones[0].call('POST', `/api/tables/${gameId}/action`, { type: 'ready' })).status, 409);
   for (const p of [...phones, emma]) p.close();
+});
+
+test('robots : une joueuse et 3 robots jouent toute la partie ; reprise de la main', async () => {
+  const { base, S, ev, id, gameId } = await setup({ pin: '1234' });
+  const alice = device(base), bruno = device(base), emma = device(base);
+  for (const [p, n] of [[alice, 'Alice'], [bruno, 'Bruno'], [emma, 'Emma']]) {
+    await p.call('GET', `/api/events/${ev}`);
+    await p.call('POST', `/api/events/${ev}/claim`, { player: id(n) });
+  }
+  await alice.open(gameId);
+  await bruno.open(gameId);
+  await alice.until(x => x.seats[1].online);
+  const act = body => alice.call('POST', `/api/tables/${gameId}/action`, body);
+  // Bruno est connecté : pas de robot à sa place ; place invalide ; spectatrice sans code refusée
+  assert.equal((await act({ type: 'robot', seat: 1, on: true })).status, 409);
+  assert.equal((await act({ type: 'robot', seat: 7, on: true })).status, 400);
+  assert.equal((await emma.call('POST', `/api/tables/${gameId}/action`, { type: 'robot', seat: 2, on: true })).status, 401);
+  bruno.close();
+  await alice.until(x => !x.seats[1].online);
+  for (const seat of [1, 2]) assert.equal((await act({ type: 'robot', seat, on: true })).status, 200);
+  assert.equal((await alice.until(x => x.seats[2].robot)).status, 'waiting');   // David manque encore
+  // L'organisatrice (code) peut aussi confier une place
+  assert.equal((await emma.call('POST', `/api/tables/${gameId}/action`, { type: 'robot', seat: 3, on: true }, { 'X-Admin-Pin': '1234' })).status, 200);
+  let v = await alice.until(x => x.status === 'playing');
+  assert.deepEqual(v.seats.map(s => s.robot), [false, true, true, true]);
+  // Alice joue quand c'est à elle (elle passe aux enchères, 1re carte permise) ; les robots font le reste
+  for (let guard = 0; guard < 400; guard++) {
+    v = await alice.until(x => x.status !== 'playing' || x.turn === 0, 5000);
+    if (v.status === 'finished') break;
+    if (v.status === 'result') {
+      assert.equal(v.result.saved, true);
+      assert.deepEqual(v.ready.sort(), [1, 2, 3]);   // les robots sont prêts
+      await act({ type: 'ready' });
+      await alice.until(x => x.status !== 'result');
+      continue;
+    }
+    const r = await act(v.phase === 'bidding' ? { type: 'pass' } : { type: 'play', card: v.playable[0] });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    await alice.until(x => x !== v);
+  }
+  assert.equal(v.status, 'finished');
+  const st = await S('GET', `/api/state?game=${gameId}`);
+  assert.notEqual(st.games.find(g => g.id === gameId).sa, null);
+  alice.close();
+});
+
+test('robots : le joueur qui ouvre la table reprend la main', async () => {
+  const { base, ev, id, gameId } = await setup({ robotMs: 60_000 });
+  const alice = device(base), bruno = device(base);
+  for (const [p, n] of [[alice, 'Alice'], [bruno, 'Bruno']]) {
+    await p.call('GET', `/api/events/${ev}`);
+    await p.call('POST', `/api/events/${ev}/claim`, { player: id(n) });
+  }
+  await alice.open(gameId);
+  for (const seat of [1, 2, 3]) await alice.call('POST', `/api/tables/${gameId}/action`, { type: 'robot', seat, on: true });
+  await alice.until(x => x.status === 'playing');
+  // Bruno arrive : il reprend sa place ; il ne peut plus agir à la place d'un robot sinon
+  await bruno.open(gameId);
+  const v = await alice.until(x => !x.seats[1].robot);
+  assert.ok(v.log.some(l => l.text === 'Bruno reprend la main.'));
+  // Alice confie sa propre place puis la reprend
+  assert.equal((await alice.call('POST', `/api/tables/${gameId}/action`, { type: 'robot', seat: 0, on: true })).status, 200);
+  assert.equal((await alice.call('POST', `/api/tables/${gameId}/action`, { type: 'pass' })).status, 409);
+  assert.equal((await alice.call('POST', `/api/tables/${gameId}/action`, { type: 'robot', seat: 0, on: false })).status, 200);
+  alice.close(); bruno.close();
 });
 
 test('table de 5 ou partie inconnue : pas de jeu en ligne', async () => {

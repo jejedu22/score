@@ -12,6 +12,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const E = require('./engine');
+const R = require('./robot');
 
 const PUBLIC = path.join(__dirname, 'public');
 const COOKIE = 'jeu_appareil';
@@ -65,6 +66,8 @@ function createApp(db, options = {}) {
   const adminPin = options.adminPin || null;
   const rng = options.rng || cryptoRng;
   const nextDealMs = options.nextDealMs ?? NEXT_DEAL_MS;
+  const robotMs = options.robotMs ?? 900;   // temps de réflexion d'un robot (le double après un pli complet)
+  const robotTimers = new Map();
   const failures = new Map();
   const tables = new Map();    // gameId → table (en mémoire, recopiée en base à chaque changement)
   const clients = new Map();   // gameId → Set de flux { res, device }
@@ -129,11 +132,12 @@ function createApp(db, options = {}) {
       const { g } = checkGame(st, gameId);
       if (g.sa !== null) throw new HttpError(409, 'Cette partie est terminée.');
       t = { gameId, eventId: g.eventId, seats: [g.a[0], g.b[0], g.a[1], g.b[1]], joined: [], status: 'waiting',
-        dealer: null, deal: null, dealNo: 0, ready: [], result: null, history: [], log: [] };
+        dealer: null, deal: null, dealNo: 0, ready: [], result: null, history: [], log: [], robots: [] };
       syncFromScore(t, st);
       save(t);
     }
     if (tables.has(gameId)) return tables.get(gameId);   // créée entre-temps par une autre requête
+    t.robots ??= [];
     tables.set(gameId, t);
     return t;
   }
@@ -212,9 +216,9 @@ function createApp(db, options = {}) {
     const v = {
       gameId: t.gameId, eventId: t.eventId, event: t.event, label: t.label, status: t.status, me, player,
       playerName: player ? t.names[player] ?? null : null,
-      seats: t.seats.map((id, i) => ({ id, name: t.names[id] ?? '?', online: online.has(i), joined: t.joined.includes(i) })),
+      seats: t.seats.map((id, i) => ({ id, name: t.names[id] ?? '?', online: online.has(i), joined: t.joined.includes(i), robot: t.robots.includes(i) })),
       dealNo: t.dealNo, dealer: t.dealer, score: t.score, final: t.final ?? null, history: t.history, log: t.log.slice(-8),
-      ready: t.ready, result: t.result, nextDealMs,
+      ready: [...new Set([...t.ready, ...t.robots])], result: t.result, nextDealMs,
     };
     if (d) {
       const tricks = { a: 0, b: 0 };
@@ -237,6 +241,7 @@ function createApp(db, options = {}) {
     save(t);
     for (const c of clients.get(t.gameId) ?? []) send(c, t);
     scheduleNext(t);
+    scheduleRobot(t);
   }
 
   // --- Code organisateur ---
@@ -252,6 +257,54 @@ function createApp(db, options = {}) {
       failures.set(ip, { count, until: count >= MAX_PIN_FAILURES ? now + PIN_LOCK_MS : 0 });
     }
     throw new HttpError(401, 'Réservé à l\'organisateur : code organisateur requis.');
+  }
+
+  // --- Actions de jeu (joueur ou robot) ---
+  const isOnline = (t, seat) => [...(clients.get(t.gameId) ?? [])].some(c => c.seat === seat);
+  // Les 4 places sont tenues : joueurs venus au moins une fois, ou robots
+  const covered = t => new Set([...t.joined, ...t.robots]).size === 4;
+  const allReady = t => new Set([...t.ready, ...t.robots]).size === 4;
+  async function applyAction(t, seat, body) {
+    const type = body.type;
+    try {
+      if (type === 'ready') {
+        if (t.status !== 'result') return;
+        if (!t.ready.includes(seat)) t.ready.push(seat);
+        if (allReady(t)) await nextDeal(t);
+      } else if (['bid', 'pass', 'coinche', 'surcoinche'].includes(type)) {
+        if (t.status !== 'playing') throw new HttpError(409, 'Pas d\'enchères en cours.');
+        t.deal = E.bid(t.deal, seat, { type, value: body.value, trump: body.trump });
+        const last = t.deal.bids.at(-1);
+        say(t, `${nameOf(t, seat)} : ${type === 'bid' ? `${last.value === E.CAPOT ? 'capot' : last.value} ${TRUMP_NAMES[last.trump]}` : BID_NAMES[type]}`);
+        if (t.deal.phase === 'redeal') { say(t, 'Tout le monde passe : nouvelle donne.'); startDeal(t); }
+      } else if (type === 'play') {
+        if (t.status !== 'playing') throw new HttpError(409, 'Ce n\'est pas le moment de jouer.');
+        t.deal = E.play(t.deal, seat, body.card);
+        const a = t.deal.announces.at(-1);
+        if (a && a.seat === seat && a.card === body.card) say(t, `${nameOf(t, seat)} : ${a.text} !`);
+        if (t.deal.phase === 'done') await recordDeal(t);
+      } else throw new HttpError(400, 'Action inconnue.');
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, e.message);   // règle du jeu non respectée
+    }
+  }
+  // Tour d'un robot : il joue après un petit temps de réflexion (plus long quand un pli vient de se terminer)
+  function scheduleRobot(t) {
+    const d = t.deal;
+    if (robotTimers.has(t.gameId) || t.status !== 'playing' || !d || !t.robots.includes(d.turn)) return;
+    const pause = !d.trick.length && d.tricks.length ? 2 * robotMs : robotMs;
+    robotTimers.set(t.gameId, setTimeout(() => {
+      robotTimers.delete(t.gameId);
+      lock(t.gameId, async () => {
+        const cur = t.deal;
+        if (t.status !== 'playing' || !t.robots.includes(cur.turn)) return;
+        const seat = cur.turn;
+        const body = cur.phase === 'bidding' ? R.chooseBid(cur, seat) : { type: 'play', card: R.chooseCard(cur, seat) };
+        await applyAction(t, seat, body);
+        changed(t);
+      }).catch(e => console.error('robot', e));
+    }, pause).unref());
   }
 
   // --- Routes ---
@@ -302,35 +355,29 @@ function createApp(db, options = {}) {
       return { ok: true };
     },
     // Action d'un joueur à sa table
-    'POST /api/tables/:id/action': ({ params, body, device }) => lock(params.id, async () => {
+    'POST /api/tables/:id/action': ({ params, body, device, req }) => lock(params.id, async () => {
       const t = await getTable(params.id);
       const player = claimOf(t.eventId, device);
       const seat = player ? t.seats.indexOf(player) : -1;
-      if (seat < 0) throw new HttpError(403, "Vous n'êtes pas à cette table.");
       if (t.event?.closed) throw new HttpError(409, "L'événement est clos.");
       if (t.status === 'finished') throw new HttpError(409, 'La partie est terminée.');
-      const type = body.type;
-      try {
-        if (type === 'ready') {
-          if (t.status !== 'result') return { ok: true };
-          if (!t.ready.includes(seat)) t.ready.push(seat);
-          if (t.ready.length === 4) await nextDeal(t);
-        } else if (['bid', 'pass', 'coinche', 'surcoinche'].includes(type)) {
-          if (t.status !== 'playing') throw new HttpError(409, 'Pas d\'enchères en cours.');
-          t.deal = E.bid(t.deal, seat, { type, value: body.value, trump: body.trump });
-          const last = t.deal.bids.at(-1);
-          say(t, `${nameOf(t, seat)} : ${type === 'bid' ? `${last.value === E.CAPOT ? 'capot' : last.value} ${TRUMP_NAMES[last.trump]}` : BID_NAMES[type]}`);
-          if (t.deal.phase === 'redeal') { say(t, 'Tout le monde passe : nouvelle donne.'); startDeal(t); }
-        } else if (type === 'play') {
-          if (t.status !== 'playing') throw new HttpError(409, 'Ce n\'est pas le moment de jouer.');
-          t.deal = E.play(t.deal, seat, body.card);
-          const a = t.deal.announces.at(-1);
-          if (a && a.seat === seat && a.card === body.card) say(t, `${nameOf(t, seat)} : ${a.text} !`);
-          if (t.deal.phase === 'done') await recordDeal(t);
-        } else throw new HttpError(400, 'Action inconnue.');
-      } catch (e) {
-        if (e instanceof HttpError) throw e;
-        throw new HttpError(400, e.message);   // règle du jeu non respectée
+      if (body.type === 'robot') {
+        // Confier une place à un robot (ou la reprendre) : un joueur de la table, ou l'organisateur
+        if (seat < 0) requireAdmin(req);
+        const target = body.seat;
+        if (![0, 1, 2, 3].includes(target)) throw new HttpError(400, 'Place invalide.');
+        if (body.on) {
+          if (target !== seat && isOnline(t, target)) throw new HttpError(409, `${nameOf(t, target)} est connecté : il joue lui-même.`);
+          if (!t.robots.includes(target)) { t.robots.push(target); say(t, `Un robot joue pour ${nameOf(t, target)}.`); }
+          if (t.status === 'waiting' && covered(t) && !t.event?.closed) startDeal(t);
+        } else if (t.robots.includes(target)) {
+          t.robots = t.robots.filter(x => x !== target);
+          say(t, `${nameOf(t, target)} reprend la main.`);
+        }
+      } else {
+        if (seat < 0) throw new HttpError(403, "Vous n'êtes pas à cette table.");
+        if (t.robots.includes(seat)) throw new HttpError(409, 'Un robot joue à votre place : reprenez la main d\'abord.');
+        await applyAction(t, seat, body);
       }
       changed(t);
       return { ok: true };
@@ -380,7 +427,12 @@ function createApp(db, options = {}) {
     await lock(gameId, async () => {
       // Les 4 joueurs sont venus au moins une fois : la première donne commence
       if (c.seat !== null && !t.joined.includes(c.seat)) t.joined.push(c.seat);
-      if (t.status === 'waiting' && t.joined.length === 4 && !t.event?.closed) startDeal(t);
+      // Le joueur revient : il reprend la main sur le robot
+      if (c.seat !== null && t.robots.includes(c.seat)) {
+        t.robots = t.robots.filter(x => x !== c.seat);
+        say(t, `${nameOf(t, c.seat)} reprend la main.`);
+      }
+      if (t.status === 'waiting' && covered(t) && !t.event?.closed) startDeal(t);
       changed(t);
     });
   }
@@ -416,7 +468,10 @@ function createApp(db, options = {}) {
       json(res, e.status || 500, { error: e.status ? e.message : 'Erreur serveur' });
     }
   });
-  server.on('close', () => { for (const h of timers.values()) clearTimeout(h); timers.clear(); });
+  server.on('close', () => {
+    for (const h of [...timers.values(), ...robotTimers.values()]) clearTimeout(h);
+    timers.clear(); robotTimers.clear();
+  });
   return server;
 }
 

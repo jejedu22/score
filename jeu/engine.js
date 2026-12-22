@@ -210,5 +210,5 @@ function dealResult(d) {
   return { taker, contract: contract.value, trump, coinche: d.coinche, points: pts[taker], pts, tricks, belote, made };
 }
 
-module.exports = { SUITS, RANKS, TRUMPS, CONTRACTS, CAPOT, teamOf, suitOf, rankOf, cardValue, trickWinner,
+module.exports = { SUITS, RANKS, TRUMPS, CONTRACTS, CAPOT, teamOf, suitOf, rankOf, cardValue, strength, trickWinner,
   shuffledDeck, newDeal, biddingOptions, bid, playableCards, play, beloteSuits, beloteValue, dealResult };
