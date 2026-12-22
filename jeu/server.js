@@ -132,12 +132,13 @@ function createApp(db, options = {}) {
       const { g } = checkGame(st, gameId);
       if (g.sa !== null) throw new HttpError(409, 'Cette partie est terminée.');
       t = { gameId, eventId: g.eventId, seats: [g.a[0], g.b[0], g.a[1], g.b[1]], joined: [], status: 'waiting',
-        dealer: null, deal: null, dealNo: 0, ready: [], result: null, history: [], log: [], robots: [] };
+        dealer: null, deal: null, dealNo: 0, ready: [], result: null, history: [], log: [], robots: [], levels: {} };
       syncFromScore(t, st);
       save(t);
     }
     if (tables.has(gameId)) return tables.get(gameId);   // créée entre-temps par une autre requête
     t.robots ??= [];
+    t.levels ??= {};
     tables.set(gameId, t);
     return t;
   }
@@ -216,7 +217,7 @@ function createApp(db, options = {}) {
     const v = {
       gameId: t.gameId, eventId: t.eventId, event: t.event, label: t.label, status: t.status, me, player,
       playerName: player ? t.names[player] ?? null : null,
-      seats: t.seats.map((id, i) => ({ id, name: t.names[id] ?? '?', online: online.has(i), joined: t.joined.includes(i), robot: t.robots.includes(i) })),
+      seats: t.seats.map((id, i) => ({ id, name: t.names[id] ?? '?', online: online.has(i), joined: t.joined.includes(i), robot: t.robots.includes(i), level: t.robots.includes(i) ? t.levels[i] ?? 'confirme' : null })),
       dealNo: t.dealNo, dealer: t.dealer, score: t.score, final: t.final ?? null, history: t.history, log: t.log.slice(-8),
       ready: [...new Set([...t.ready, ...t.robots])], result: t.result, nextDealMs,
     };
@@ -300,7 +301,8 @@ function createApp(db, options = {}) {
         const cur = t.deal;
         if (t.status !== 'playing' || !t.robots.includes(cur.turn)) return;
         const seat = cur.turn;
-        const body = cur.phase === 'bidding' ? R.chooseBid(cur, seat) : { type: 'play', card: R.chooseCard(cur, seat) };
+        const level = t.levels[seat] ?? 'confirme';
+        const body = cur.phase === 'bidding' ? R.chooseBid(cur, seat, level) : { type: 'play', card: R.chooseCard(cur, seat, level) };
         await applyAction(t, seat, body);
         changed(t);
       }).catch(e => console.error('robot', e));
@@ -366,9 +368,15 @@ function createApp(db, options = {}) {
         if (seat < 0) requireAdmin(req);
         const target = body.seat;
         if (![0, 1, 2, 3].includes(target)) throw new HttpError(400, 'Place invalide.');
+        if (body.level !== undefined && !R.LEVELS.includes(body.level)) throw new HttpError(400, 'Niveau inconnu.');
         if (body.on) {
           if (target !== seat && isOnline(t, target)) throw new HttpError(409, `${nameOf(t, target)} est connecté : il joue lui-même.`);
-          if (!t.robots.includes(target)) { t.robots.push(target); say(t, `Un robot joue pour ${nameOf(t, target)}.`); }
+          const level = body.level ?? t.levels[target] ?? 'confirme';
+          if (!t.robots.includes(target)) {
+            t.robots.push(target);
+            say(t, `Un robot ${LEVEL_NAMES[level]} joue pour ${nameOf(t, target)}.`);
+          } else if (level !== (t.levels[target] ?? 'confirme')) say(t, `Robot de ${nameOf(t, target)} : niveau ${LEVEL_NAMES[level]}.`);
+          t.levels[target] = level;
           if (t.status === 'waiting' && covered(t) && !t.event?.closed) startDeal(t);
         } else if (t.robots.includes(target)) {
           t.robots = t.robots.filter(x => x !== target);
@@ -384,6 +392,7 @@ function createApp(db, options = {}) {
     }),
   };
   const TRUMP_NAMES = { S: '♠', H: '♥', D: '♦', C: '♣', TA: 'tout atout', SA: 'sans atout' };
+  const LEVEL_NAMES = { debutant: 'débutant', confirme: 'confirmé', expert: 'expert' };
   const BID_NAMES = { pass: 'passe', coinche: 'coinche !', surcoinche: 'surcoinche !' };
 
   function match(method, pathname) {

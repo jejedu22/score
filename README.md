@@ -168,8 +168,16 @@ cumul et statistiques suivent). Deuxième service du même dépôt (`jeu/`), mê
   ou par l'organisateur avec le code), par exemple pour un joueur absent ou déconnecté, ou un joueur « Robot »
   ajouté exprès pour compléter une table. Un joueur peut aussi laisser un robot jouer pour lui le temps de
   s'absenter. Dès qu'il rouvre la table, le joueur reprend la main ; les résultats comptent pour lui.
-  Le robot joue honnêtement (il ne voit que sa main et les cartes jouées) : il annonce selon la valeur de sa
-  main, tire les atouts quand il a pris, charge quand son partenaire est maître et prend au moindre coût.
+  Le robot joue honnêtement : il ne voit que sa main et les cartes jouées. Trois **niveaux**, choisis en
+  plaçant le robot et modifiables ensuite :
+  - *Débutant* : enchères timides, joue souvent une carte permise au hasard ;
+  - *Confirmé* : annonce selon la valeur de sa main, tire les atouts, charge quand son partenaire est maître,
+    prend au moindre coût ;
+  - *Expert* : retient qui ne peut plus fournir ou couper, imagine les mains adverses compatibles avec ce qu'il a
+    vu et simule la fin de la donne pour chaque carte avant de choisir ; coinche et surcoinche plus volontiers.
+- **Affichage** : en paysage, le tapis et la main occupent la gauche, les enchères et le reste la droite ; tout
+  tient à l'écran sans défiler. **Styles de cartes** au choix de chaque joueur (mémorisé sur le téléphone) :
+  classique, 4 couleurs, grands index, ancien, sombre.
 
 **Règles du jeu en ligne**
 - Enchères de 80 à 160 (par 10) et capot ; atout pique, cœur, carreau, trèfle, **tout atout** ou **sans atout** ;
