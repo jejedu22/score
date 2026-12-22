@@ -1,6 +1,7 @@
 services:
   score:
     build: .
+    image: score-belote:local   # construite une seule fois, réutilisée par « jeu »
     restart: unless-stopped
     environment:
       PORT: 3000
@@ -23,7 +24,8 @@ services:
 
   # Jeu de belote coinchée en ligne : même image, autre serveur ; enregistre les donnes dans « score »
   jeu:
-    build: .
+    image: score-belote:local   # même image que « score » (pas de seconde construction ni de téléchargement)
+    pull_policy: never
     restart: unless-stopped
     command: ["node", "--disable-warning=ExperimentalWarning", "jeu/server.js"]
     environment:

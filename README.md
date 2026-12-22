@@ -62,6 +62,10 @@ Variables : `PORT` (3000), `DB_PATH` (`./data/belote.db`, `/data/belote.db` dans
     cp .env.example .env      # puis adapter les valeurs
     docker compose up -d --build
 
+L'image est construite une seule fois (`score-belote:local`) et partagée par les services `score` et `jeu`.
+En cas d'erreur `429 Too Many Requests` de Docker Hub (limite de téléchargements anonymes) : se connecter
+avec `docker login` (compte gratuit, limite plus haute) ou patienter, puis relancer la commande.
+
 `.env` contient le domaine, le nom du routeur, le réseau, l'entrypoint et le resolver Traefik,
 ainsi que les identifiants d'authentification basique (optionnelle). Il n'est pas versionné.
 
