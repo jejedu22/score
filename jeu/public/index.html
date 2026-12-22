@@ -6,6 +6,12 @@
 <meta name="theme-color" content="#14532d">
 <title>Belote en ligne</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Belote">
 <style>
   :root {
     --felt:#1b5e3b; --felt-dark:#14472c; --ink:#1d2320; --paper:#fbfaf6; --muted:#6b756f; --accent:#f2c14e;
@@ -94,43 +100,59 @@
   .chips .suit-H, .chips .suit-D { color:#ff8a7a; }
   .chips button.on.suit-H, .chips button.on.suit-D { color:var(--red); }
 
-  /* Écran de jeu : portrait (tout se suit) */
-  .game { display:flex; flex-direction:column; }
+  /* Écran de jeu : plein écran, sans défilement (portrait : barre, tapis, action, main ; paysage : tapis et main à gauche) */
+  body.in-game { overflow:hidden; overscroll-behavior:none; }
+  body.in-game main { max-width:none; padding:0; }
+  .game { position:fixed; inset:0; display:grid; gap:6px;
+    padding:max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    grid-template-columns:minmax(0, 1fr); grid-template-rows:auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas:"bar" "contract" "table" "act" "hand"; }
   .g-side { display:contents; }
-  .g-head { order:1; } .g-act { order:3; } .g-table { order:2; } .g-hand { order:4; } .g-more { order:5; }
-  /* Paysage : tout tient dans l'écran, sans défiler la page */
-  @media (orientation: landscape) and (min-width: 560px) {
-    body.in-game { overflow:hidden; }
-    body.in-game main { max-width:none; padding:0; }
-    .game { display:grid; height:100vh; height:100dvh; gap:6px 10px;
-      padding:max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-      grid-template-columns:minmax(0, 1fr) clamp(260px, 36%, 420px); grid-template-rows:minmax(0, 1fr) auto;
-      grid-template-areas:"table side" "hand side"; }
-    .g-table { grid-area:table; min-height:0; display:flex; justify-content:center; align-items:center; }
-    .g-table .table { height:100%; width:auto; max-width:100%; aspect-ratio:1.45/1; margin:0; }
-    .g-hand { grid-area:hand; }
-    .g-hand .hand { padding:12px 4px 2px; min-height:0; }
-    .g-side { grid-area:side; display:flex; flex-direction:column; min-height:0; overflow-y:auto; gap:0; }
-    .g-side .panel { margin-bottom:8px; padding:10px; }
-    .g-head .top { margin-bottom:4px; } .g-head .contract { margin-bottom:6px; font-size:15px; }
-    .g-head .score b { font-size:18px; }
-    .center { inset:22% 30%; }
-    .center .card { width:46px; height:66px; }
-    .s1 .bubble, .s3 .bubble { max-width:110px; }
-    .g-side .chips { gap:4px; margin-bottom:6px; }
-    .g-side .chips button { padding:5px 7px; min-width:38px; font-size:14px; }
-    .g-side h2 { font-size:15px; margin-bottom:6px; }
-    .g-side .btn, .g-side .ghost { padding:7px 12px; }
+  .g-bar { grid-area:bar; display:flex; align-items:center; gap:8px; }
+  .g-bar .scores { flex:1; display:flex; justify-content:center; gap:8px; }
+  .sc { background:rgba(0,0,0,.28); border-radius:10px; padding:3px 10px; white-space:nowrap; }
+  .sc small { color:#b9c7bf; font-size:12px; } .sc b { font-size:18px; }
+  .sc.mine { outline:2px solid var(--accent); }
+  .g-contract { grid-area:contract; } .g-contract .contract { margin:0; font-size:15px; min-height:0; }
+  .g-table { grid-area:table; min-height:0; }
+  .g-table .table { width:100%; height:100%; aspect-ratio:auto; margin:0; }
+  .g-act { grid-area:act; min-height:0; max-height:46vh; overflow:auto; }
+  .g-act .panel { margin:0; padding:10px; }
+  .g-act > p { margin:0 !important; }
+  .g-hand { grid-area:hand; }
+  .g-hand .hand { padding:14px 4px 0; min-height:0; }
+  /* Taille des cartes proportionnelle à l'écran : --hw (main), --cw (tapis) */
+  .game { --hw:min(15vw, 84px); --cw:min(15vw, 76px); }
+  .game .hand .card { width:var(--hw); height:calc(var(--hw) * 1.42); margin-left:calc(var(--hw) * -.22); padding:calc(var(--hw) * .07); }
+  .game .hand .card:first-child { margin-left:0; }
+  .game .hand .card .r { font-size:calc(var(--hw) * .3); } .game .hand .card .s { font-size:calc(var(--hw) * .4); }
+  .game .hand .card.sel { transform:translateY(calc(var(--hw) * -.25)); }
+  .game .center .card { width:var(--cw); height:calc(var(--cw) * 1.42); padding:calc(var(--cw) * .07); }
+  .game .center .card .r { font-size:calc(var(--cw) * .3); } .game .center .card .s { font-size:calc(var(--cw) * .4); }
+  [data-deck=grand] .game .card .r { font-size:calc(var(--hw) * .42); }
+  /* Pli au centre : croix compacte, quelle que soit la forme du tapis */
+  .game .center { inset:auto; top:50%; left:50%; transform:translate(-50%, -50%); width:calc(var(--cw) * 3); height:calc(var(--cw) * 3.5); }
+  button.icon { background:rgba(255,255,255,.12); color:#fff; width:40px; height:40px; font-size:20px; padding:0; flex:none; }
+  .g-side .chips { gap:4px; margin-bottom:6px; }
+  .g-side .chips button { padding:6px 8px; min-width:40px; font-size:14px; }
+  .g-side h2 { font-size:15px; margin-bottom:6px; }
+  .g-side .btn, .g-side .ghost { padding:8px 12px; }
+  @media (orientation: landscape) {
+    .game { grid-template-columns:minmax(0, 1fr) clamp(250px, 34%, 400px); grid-template-rows:minmax(0, 1fr) auto;
+      grid-template-areas:"table side" "hand side"; gap:6px 10px; }
+    .g-side { grid-area:side; display:flex; flex-direction:column; gap:6px; min-height:0; }
+    .g-act { max-height:none; flex:1; }
+    .game { --hw:min(19vh, 7.5vw, 110px); --cw:min(12vh, 80px); }
   }
-  @media (orientation: landscape) and (min-width: 560px) and (max-height: 430px) {
-    .hand .card { width:50px; height:72px; }
-    .g-head .muted { display:none; }
+  @media (orientation: landscape) and (max-height: 430px) {
+    .g-side .chips button { padding:4px 6px; min-width:36px; font-size:13px; }
+    button.icon { width:34px; height:34px; font-size:17px; }
   }
-  @media (orientation: landscape) and (min-width: 900px) and (min-height: 600px) {
-    .hand .card { width:72px; height:102px; margin-left:-16px; }
-    .hand .card .r { font-size:20px; } .hand .card .s { font-size:30px; }
-    .center .card { width:62px; height:88px; }
-  }
+  /* Menu */
+  .veil { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:5; }
+  .drawer { position:fixed; top:0; bottom:0; left:0; width:min(420px, 92vw); z-index:6; overflow-y:auto; background:var(--felt-dark);
+    padding:max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    box-shadow:4px 0 18px rgba(0,0,0,.5); }
 
   /* Styles de cartes */
   .decks { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-top:8px; }
@@ -216,8 +238,11 @@ async function api(method, url, body, headers = {}) {
 
 // --- Navigation : #e/<événement> (qui suis-je, mes tables) ; #t/<partie> (la table) ---
 function route() {
+  // Application installée (sans adresse) : on reprend la dernière page ouverte
+  if (!location.hash) { try { const last = localStorage.getItem('jeu-dernier'); if (last) { location.replace(last); return; } } catch {} }
   const m = location.hash.match(/^#(e|t)\/([0-9a-f]{10})$/);
-  source?.close(); source = null; view = null; selected = null;
+  source?.close(); source = null; view = null; selected = null; menuOpen = false;
+  try { if (m) localStorage.setItem('jeu-dernier', location.hash); } catch {}
   if (!m) return renderHome();
   if (m[1] === 'e') return loadEvent(m[2]);
   openTable(m[2]);
@@ -352,24 +377,67 @@ function renderTable() {
   }
   if (v.status === 'waiting') {
     const missing = v.seats.map((s, i) => ({ ...s, i })).filter(s => !s.joined && !s.robot);
-    html += `<div class="panel"><h2>En attente des joueurs</h2><p style="margin:0">La première donne commence dès que les 4 places sont tenues :
-      chaque joueur ouvre la table, ou un robot le remplace.</p>
-      ${missing.map(s => `<div class="row" style="margin-top:8px"><span class="grow">Manque <b>${esc(s.name)}</b></span>
-        ${v.me !== null ? `<button class="ghost" onclick="robot(${s.i}, true)">🤖 Robot à sa place</button>` : ''}</div>`).join('')}
+    html += `<div class="panel"><h2>En attente des joueurs</h2><p style="margin:0" class="muted">La donne commence dès que les 4 places sont tenues
+      (chaque joueur ouvre la table, ou un robot le remplace).</p>
+      ${missing.map(s => `<div class="row" style="margin-top:6px"><span class="grow">Manque <b>${esc(s.name)}</b></span>
+        ${v.me !== null ? `<button class="ghost" onclick="robot(${s.i}, true)">🤖 Robot</button>` : ''}</div>`).join('')}
       ${v.me !== null && missing.length ? levelChips() : ''}
       <p style="margin:8px 0 0"><button class="ghost" onclick="share()">Partager le lien de la table</button></p></div>`;
   }
-  // Disposition : en portrait tout se suit ; en paysage, tapis et main à gauche, le reste à droite (tout tient à l'écran)
+  // Écran de jeu plein écran : barre (menu, scores, contrat), tapis, action, main ; le reste est dans le menu ☰
   document.body.classList.add('in-game');
+  const scores = ['a', 'b'].map(t => `<span class="sc ${v.me !== null && teamOf(v.me) === t ? 'mine' : ''}"><small>${esc(sideName(t))}</small> <b>${v.final ? v.final[t] : v.score?.[t] ?? 0}</b></span>`).join('');
   app.innerHTML = `<div class="game">
     <div class="g-table">${tableHtml()}</div>
     <div class="g-hand">${handHtml()}</div>
     <div class="g-side">
-      <div class="g-head">${top}${sub}${contractHtml()}</div>
+      <div class="g-bar"><button class="icon" onclick="toggleMenu(true)" aria-label="Menu">☰</button>
+        <span class="scores">${scores}</span>
+        ${fsSupported() ? `<button class="icon" onclick="toggleFullscreen()" aria-label="Plein écran">${document.fullscreenElement || document.webkitFullscreenElement ? '🗗' : '⛶'}</button>` : ''}</div>
+      <div class="g-contract">${contractHtml()}</div>
       <div class="g-act">${html}${actionsHtml()}</div>
-      <div class="g-more">${robotsHtml()}${deckHtml()}${historyHtml()}</div>
-    </div></div>`;
+    </div></div>
+    ${menuOpen ? menuHtml(top, sub) : ''}`;
 }
+// Menu ☰ : tout ce qui n'est pas utile pendant le jeu
+let menuOpen = false;
+function toggleMenu(open) { menuOpen = open; renderTable(); }
+function menuHtml(top, sub) {
+  const v = view;
+  const last = v.status === 'result' && v.start ? `<details class="panel"><summary>Mains de départ de la donne</summary>${v.start.map((h, i) =>
+    `<div style="margin:6px 0 0">${esc(v.seats[i].name)}<div class="mini">${h.map(c => cardHtml(c)).join('')}</div></div>`).join('')}</details>` : '';
+  return `<div class="veil" onclick="toggleMenu(false)"></div><aside class="drawer">
+    <div class="row" style="margin-bottom:8px"><b class="grow">${esc(v.label)}</b><button class="icon" onclick="toggleMenu(false)" aria-label="Fermer">✕</button></div>
+    <p class="muted" style="margin:0 0 8px;font-size:13px">${sub.replace(/<[^>]+>/g, '').trim()}</p>
+    <div class="row" style="margin-bottom:10px">
+      <button class="ghost" onclick="location.hash='e/${v.eventId}'">← ${esc(v.event?.name ?? 'Événement')}</button>
+      <button class="ghost" onclick="share()">Partager la table</button>
+      ${fsSupported() ? `<button class="ghost" onclick="toggleFullscreen()">⛶ Plein écran</button>` : ''}</div>
+    ${fsSupported() ? '' : `<p class="muted" style="margin:0 0 10px;font-size:13px">Pour masquer la barre d'adresse sur iPhone : bouton Partager,
+      puis « Sur l'écran d'accueil », et ouvrez le jeu depuis cette icône.</p>`}
+    ${robotsHtml()}${deckHtml()}${last}${historyHtml()}</aside>`;
+}
+// Plein écran (masque la barre d'adresse sur Android et ordinateur ; sur iPhone : ajouter à l'écran d'accueil)
+const fsSupported = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)
+  && !matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+function toggleFullscreen() {
+  const d = document, el = d.documentElement;
+  if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  else {
+    const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el, { navigationUI: 'hide' });
+    p?.then?.(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => toast('Plein écran refusé par le navigateur.', true));
+    try { localStorage.setItem('jeu-plein-ecran', '1'); } catch {}
+  }
+}
+addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) try { localStorage.removeItem('jeu-plein-ecran'); } catch {} if (view && document.body.classList.contains('in-game')) renderTable(); });
+// Plein écran retenu : rétabli au premier geste sur la table (les navigateurs exigent un geste)
+addEventListener('pointerdown', () => {
+  let want = false; try { want = localStorage.getItem('jeu-plein-ecran') === '1'; } catch {}
+  if (want && fsSupported() && document.body.classList.contains('in-game') && !document.fullscreenElement && !document.webkitFullscreenElement) {
+    const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' })?.catch?.(() => {});
+  }
+}, true);
 // Style des cartes, au choix de chaque joueur (mémorisé sur ce téléphone)
 const DECKS = [['classique', 'Classique'], ['quatre', '4 couleurs'], ['grand', 'Grands index'], ['ancien', 'Ancien'], ['sombre', 'Sombre']];
 let deckOpen = false;
@@ -412,12 +480,11 @@ function actionsHtml() {
     const ready = v.ready.includes(v.me);
     return `<div class="panel result ${r.made ? 'ok' : 'ko'}"><p style="margin:0 0 4px"><b class="big">${r.made ? 'Contrat fait' : 'Chuté'}</b>
       · ${esc(taker)} : ${contractText(v.contract)}${r.coinche > 1 ? (r.coinche === 2 ? ' coinché' : ' surcoinché') : ''}</p>
-      <p style="margin:0 0 6px">Points de cartes : ${esc(sideName('a'))} ${r.pts.a} – ${r.pts.b} ${esc(sideName('b'))}${r.belote ? ` · belote +${r.belote} pour le contrat` : ''}</p>
+      <p style="margin:0 0 4px">Points de cartes : ${esc(sideName('a'))} ${r.pts.a} – ${r.pts.b} ${esc(sideName('b'))}${r.belote ? ` · belote +${r.belote} pour le contrat` : ''}</p>
       ${r.saved ? `<p style="margin:0 0 8px">Marqué : ${esc(sideName('a'))} <b>+${r.pa}</b> · ${esc(sideName('b'))} <b>+${r.pb}</b></p>`
         : `<p style="margin:0 0 8px;color:#ffb4a8">Pas encore enregistré : ${esc(r.error ?? '')}. Nouvel essai à la donne suivante.</p>`}
       ${v.me !== null ? `<button class="btn" ${ready ? 'disabled' : ''} onclick="act({type:'ready'})">${ready ? 'Prêt' : 'Donne suivante'}</button>` : ''}
-      <span class="muted" style="margin-left:8px">${v.ready.length}/4 prêts · sinon dans ${Math.round(v.nextDealMs / 1000)} s</span>
-      <details style="margin-top:8px"><summary>Mains de départ</summary>${(v.start ?? []).map((h, i) => `<div style="margin:6px 0 0">${esc(v.seats[i].name)}<div class="mini">${h.map(c => cardHtml(c)).join('')}</div></div>`).join('')}</details></div>`;
+      <span class="muted" style="margin-left:8px">${v.ready.length}/4 prêts · sinon dans ${Math.round(v.nextDealMs / 1000)} s</span></div>`;
   }
   if (v.status !== 'playing') return '';
   if (v.phase === 'bidding' && v.options && !v.seats[v.me].robot) {
@@ -425,9 +492,11 @@ function actionsHtml() {
     if (o.surcoinche) return `<div class="panel"><h2>Vous êtes coinchés</h2><div class="row">
       <button class="btn" onclick="act({type:'surcoinche'})">Surcoincher</button><button class="ghost" onclick="act({type:'pass'})">Passer</button></div></div>`;
     if (bidDraft.value !== null && !o.bid.includes(bidDraft.value)) bidDraft.value = null;
+    if (bidDraft.trump !== null && o.trumps && !o.trumps.includes(bidDraft.trump)) bidDraft.trump = null;
     return `<div class="panel"><h2>À vous de parler</h2>
       ${o.bid.length ? `<div class="chips">${o.bid.map(x => `<button class="${bidDraft.value === x ? 'on' : ''}" onclick="bidDraft.value=${x};renderTable()">${x === 250 ? 'Capot' : x}</button>`).join('')}</div>
-      <div class="chips">${['S', 'H', 'D', 'C', 'TA', 'SA'].map(t => `<button class="suit-${t} ${bidDraft.trump === t ? 'on' : ''}" onclick="bidDraft.trump='${t}';renderTable()">${TRUMP[t]}</button>`).join('')}</div>` : ''}
+      ${v.contract?.seat === v.me ? '<p class="muted" style="margin:0 0 6px;font-size:13px">Personne n\'a parlé : vous pouvez monter dans une autre couleur, ou passer pour jouer votre contrat.</p>' : ''}
+      <div class="chips">${(o.trumps ?? ['S', 'H', 'D', 'C', 'TA', 'SA']).map(t => `<button class="suit-${t} ${bidDraft.trump === t ? 'on' : ''}" onclick="bidDraft.trump='${t}';renderTable()">${TRUMP[t]}</button>`).join('')}</div>` : ''}
       <div class="row">${o.bid.length ? `<button class="btn" ${bidDraft.value && bidDraft.trump ? '' : 'disabled'} onclick="act({type:'bid',value:bidDraft.value,trump:bidDraft.trump})">
         Annoncer${bidDraft.value && bidDraft.trump ? ` ${bidDraft.value === 250 ? 'capot' : bidDraft.value} ${TRUMP_SHORT[bidDraft.trump]}` : ''}</button>` : ''}
         <button class="ghost" onclick="act({type:'pass'})">Passer</button>
@@ -437,7 +506,7 @@ function actionsHtml() {
   if (!whose) return '';
   const mine = v.turn === v.me;
   const off = !whose.online && !mine ? ' (déconnecté : la table attend son retour)' : '';
-  return `<p style="text-align:center;margin:0 0 4px">${mine ? (v.phase === 'bidding' ? '<b>À vous de parler</b>' : '<b>À vous de jouer</b> : touchez une carte, puis touchez-la à nouveau pour la poser')
+  return `<p style="text-align:center;margin:0 0 4px">${mine ? (v.phase === 'bidding' ? '<b>À vous de parler</b>' : '<b>À vous de jouer</b> <span class="muted">(touchez deux fois une carte)</span>')
     : `${v.phase === 'bidding' ? 'Parole à' : 'Au tour de'} ${esc(whose.name)}${off}`}</p>`;
 }
 // Robots : remplacer un joueur déconnecté, rendre une place, laisser un robot jouer pour soi
@@ -501,12 +570,15 @@ async function act(body) {
   catch (e) { toast(e.message, true); }
   finally { busy = false; }
 }
+addEventListener('keydown', e => { if (e.key === 'Escape' && menuOpen) toggleMenu(false); });
 function share() {
   const url = location.href;
   if (navigator.share) return navigator.share({ title:'Table de belote', url }).catch(() => {});
   navigator.clipboard?.writeText(url).then(() => toast('Lien copié.'), () => prompt('Lien de la table :', url)) ?? prompt('Lien de la table :', url);
 }
 route();
+// Installable sur l'écran d'accueil : s'ouvre alors en plein écran, sans barre d'adresse
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
 </html>

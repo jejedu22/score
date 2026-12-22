@@ -62,6 +62,10 @@ Variables : `PORT` (3000), `DB_PATH` (`./data/belote.db`, `/data/belote.db` dans
     cp .env.example .env      # puis adapter les valeurs
     docker compose up -d --build
 
+L'image est construite une seule fois (`score-belote:local`) et partagée par les services `score` et `jeu`.
+En cas d'erreur `429 Too Many Requests` de Docker Hub (limite de téléchargements anonymes) : se connecter
+avec `docker login` (compte gratuit, limite plus haute) ou patienter, puis relancer la commande.
+
 `.env` contient le domaine, le nom du routeur, le réseau, l'entrypoint et le resolver Traefik,
 ainsi que les identifiants d'authentification basique (optionnelle). Il n'est pas versionné.
 
@@ -175,14 +179,19 @@ cumul et statistiques suivent). Deuxième service du même dépôt (`jeu/`), mê
     prend au moindre coût ;
   - *Expert* : retient qui ne peut plus fournir ou couper, imagine les mains adverses compatibles avec ce qu'il a
     vu et simule la fin de la donne pour chaque carte avant de choisir ; coinche et surcoinche plus volontiers.
-- **Affichage** : en paysage, le tapis et la main occupent la gauche, les enchères et le reste la droite ; tout
-  tient à l'écran sans défiler. **Styles de cartes** au choix de chaque joueur (mémorisé sur le téléphone) :
+- **Affichage plein écran**, sans défilement : barre (menu ☰, scores, plein écran ⛶), contrat, tapis, action
+  (enchères, résultat) et main ; en paysage, tapis et main à gauche, le reste à droite. Robots, style des cartes,
+  journal, mains de départ et retour à l'événement sont dans le menu ☰. Le bouton ⛶ masque la barre d'adresse
+  (Android, ordinateur) et reste retenu ; sur iPhone, ajouter le jeu à l'écran d'accueil (Partager → « Sur
+  l'écran d'accueil ») : il s'ouvre alors en plein écran, sur la dernière table ouverte. **Styles de cartes** au choix de chaque joueur (mémorisé sur le téléphone) :
   classique, 4 couleurs, grands index, ancien, sombre.
 
 **Règles du jeu en ligne**
 - Enchères de 80 à 160 (par 10) et capot ; atout pique, cœur, carreau, trèfle, **tout atout** ou **sans atout** ;
   coinche par un adversaire du dernier enchérisseur (fin des enchères), puis surcoinche possible par l'équipe
-  du preneur. Si tout le monde passe, le donneur suivant redistribue.
+  du preneur. Quand les trois autres ont passé, la parole revient au dernier enchérisseur : il passe (le contrat
+  est joué) ou monte sur sa propre enchère dans une **autre couleur** (ex. 80 cœur, puis 90 sans atout).
+  Si tout le monde passe, le donneur suivant redistribue.
 - Jeu de la carte : fournir ; à l'atout, monter si possible ; sans la couleur demandée, couper si le partenaire
   n'est pas maître, surcouper si possible, sinon pisser ; partenaire maître : libre. Tout atout : fournir et
   monter dans toutes les couleurs. Sans atout : fournir.

@@ -38,7 +38,7 @@ function openDb(file) {
 }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
-  '.webmanifest': 'application/manifest+json' };
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 function serveStatic(req, pathname, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();
   const file = path.normalize(path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname));

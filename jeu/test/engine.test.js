@@ -44,15 +44,45 @@ test('enchères : monter, coincher, surcoincher, tout le monde passe', () => {
   d = E.bid(d, 3, { type: 'surcoinche' });
   assert.deepEqual([d.phase, d.coinche, d.contract.value, d.contract.trump, d.turn], ['playing', 4, 100, 'TA', 0]);
 
-  // Trois passes après une enchère : on joue ; quatre passes sans enchère : on redistribue
+  // Après une enchère et trois passes, la parole revient au preneur ; il passe : on joue.
+  // Quatre passes sans enchère : on redistribue
   let e = E.newDeal(0, seeded(3));
   e = E.bid(e, 1, { type: 'bid', value: 250, trump: 'SA' });
   assert.deepEqual(E.biddingOptions(e, 2).bid, []);   // rien au-dessus du capot
   for (const s of [2, 3, 0]) e = E.bid(e, s, { type: 'pass' });
+  assert.deepEqual([e.phase, e.turn], ['bidding', 1]);
+  e = E.bid(e, 1, { type: 'pass' });
   assert.equal(e.phase, 'playing');
   let f = E.newDeal(0, seeded(4));
   for (const s of [1, 2, 3, 0]) f = E.bid(f, s, { type: 'pass' });
   assert.equal(f.phase, 'redeal');
+});
+
+test('enchères : le dernier enchérisseur peut monter sur lui-même dans une autre couleur', () => {
+  let d = E.newDeal(3, seeded(2));   // 0 parle
+  d = E.bid(d, 0, { type: 'bid', value: 80, trump: 'H' });
+  for (const s of [1, 2, 3]) d = E.bid(d, s, { type: 'pass' });
+  // La parole revient à 0 : 90 cœur refusé (même couleur), 90 sans atout accepté ; pas de coinche sur soi-même
+  const o = E.biddingOptions(d, 0);
+  assert.deepEqual([d.phase, d.turn, o.coinche, o.trumps], ['bidding', 0, false, ['S', 'D', 'C', 'TA', 'SA']]);
+  assert.throws(() => E.bid(d, 0, { type: 'bid', value: 90, trump: 'H' }), /changez de couleur/);
+  d = E.bid(d, 0, { type: 'bid', value: 90, trump: 'SA' });
+  assert.deepEqual([d.contract.value, d.contract.trump, d.turn], [90, 'SA', 1]);
+  // Les autres peuvent de nouveau parler (toutes couleurs) ; s'ils passent, la parole revient encore à 0
+  assert.equal(E.biddingOptions(d, 1).trumps.length, 6);
+  for (const s of [1, 2, 3]) d = E.bid(d, s, { type: 'pass' });
+  assert.equal(d.turn, 0);
+  d = E.bid(d, 0, { type: 'pass' });
+  assert.deepEqual([d.phase, d.contract.value, d.contract.trump, d.turn], ['playing', 90, 'SA', 0]);
+  // Le partenaire du preneur monte : la parole ne revient pas « sur soi-même » pour lui
+  let p = E.newDeal(3, seeded(5));
+  p = E.bid(p, 0, { type: 'bid', value: 80, trump: 'H' });
+  p = E.bid(p, 1, { type: 'pass' });
+  p = E.bid(p, 2, { type: 'bid', value: 90, trump: 'H' });
+  assert.equal(E.biddingOptions(p, 3).trumps.length, 6);
+  for (const s of [3, 0, 1]) p = E.bid(p, s, { type: 'pass' });
+  assert.equal(p.turn, 2);
+  assert.ok(!E.biddingOptions(p, 2).trumps.includes('H'));
 });
 
 test('cartes autorisées : fournir, monter à l\'atout', () => {
@@ -132,7 +162,7 @@ test('donne complète au hasard : règles respectées, 162 points, résultat', (
     let d = E.newDeal(seed % 4, rng);
     const trump = E.TRUMPS[seed % 6];
     d = E.bid(d, d.turn, { type: 'bid', value: [80, 90, 100, 160, 250][seed % 5], trump });
-    for (let i = 0; i < 3; i++) d = E.bid(d, d.turn, { type: 'pass' });
+    for (let i = 0; i < 4; i++) d = E.bid(d, d.turn, { type: 'pass' });
     while (d.phase === 'playing') {
       const ok = E.playableCards(d, d.turn);
       assert.ok(ok.length > 0);
