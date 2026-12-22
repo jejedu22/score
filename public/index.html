@@ -1217,7 +1217,20 @@ function viewCumul() {
     <div class="card no-print"><details ${cumulOpen ?? !chosen.length ? 'open' : ''}><summary onclick="cumulOpen=!this.parentElement.open">Événements additionnés (${chosen.length})</summary>${boxes}
       <p style="margin:8px 0 0"><button class="link" style="padding:0" onclick="setCumul(state.events.map(e => e.id))">Tous</button> ·
         <button class="link" style="padding:0" onclick="setCumul([])">Aucun</button></p></details></div>
-    <div class="card"><h2>Classement cumulé</h2>${table}</div>`;
+    <div class="card"><h2>Classement cumulé</h2>${table}</div>
+    ${chosen.length ? `<p class="no-print"><button class="link" style="padding:0" onclick="shareCumul()">Partager le lien de ce cumul</button> ·
+      <button class="link" style="padding:0" onclick="cumulQr=!cumulQr;render()">${cumulQr ? 'masquer le QR code' : 'QR code'}</button></p>
+      ${cumulQr ? `<div class="card qr no-print" style="text-align:center">${qrSvg(appUrl(cumulHash()))}
+        <p class="muted" style="margin-bottom:0">À scanner pour ouvrir ce cumul sur un autre téléphone</p></div>` : ''}` : ''}`;
+}
+// Lien du cumul : les événements choisis sont dans l'adresse ; il s'ouvre sur le classement (liste repliée)
+let cumulQr = false;
+const cumulHash = () => location.hash.slice(1);
+function shareCumul() {
+  const url = appUrl(cumulHash());
+  if (navigator.share) return navigator.share({ title:'Cumul des événements', url }).catch(() => {});
+  navigator.clipboard?.writeText(url).then(() => toast('Lien du cumul copié.'), () => prompt('Lien du cumul :', url))
+    ?? prompt('Lien du cumul :', url);
 }
 let cumulOpen = null;   // liste des événements dépliée (null : seulement si aucun n'est choisi)
 function setCumul(ids) {

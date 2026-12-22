@@ -143,4 +143,5 @@ des joueurs, n'est plus coché par défaut pour planifier, et les tours suivants
 
 **Cumul de plusieurs événements** (accueil → « Cumul de plusieurs événements », `#cumul/<id>,<id>…`) : on coche
 les événements, et chaque joueur voit ses parties, victoires et points additionnés (rang : victoires, puis
-points ; moyenne de points par partie). L'adresse garde la sélection et la page s'imprime en PDF.
+points ; moyenne de points par partie). L'adresse garde la sélection : « Partager le lien de ce cumul » (partage du téléphone ou copie) et
+« QR code » la transmettent ; ouverte ailleurs, elle affiche directement le classement. La page s'imprime en PDF.
