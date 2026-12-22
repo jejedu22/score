@@ -332,8 +332,8 @@ const unlockForm = (text = 'Préparer et gérer les événements est réservé �
 // et le serveur répond 304 tant que rien n'a changé
 let stateKey = null, stateEtag = null;
 function stateUrl() {
-  if (playerView) return 'api/state';
   const r = parseHash();
+  if (playerView || r.kind === 'cumul') return 'api/state';   // tous les événements
   if (r.kind === 'feuille') return 'api/state?game=' + r.id;
   return r.kind === 'accueil' ? 'api/state?scope=home' : 'api/state?event=' + r.id;
 }
@@ -391,6 +391,8 @@ const byName = (x, y) => x.name.localeCompare(y.name, 'fr', { sensitivity: 'base
 const sortedPlayers = () => [...state.players].sort(byName);
 // Joueurs inscrits à un événement (chaque événement a sa liste ; un joueur garde son identité de l'un à l'autre)
 const rosterIds = ev => state.roster.filter(r => r.eventId === ev?.id).map(r => r.playerId);
+// Joueurs partis en cours d'événement : hors des tours planifiés par défaut
+const goneIds = ev => state.roster.filter(r => r.eventId === ev?.id && r.gone).map(r => r.playerId);
 const rosterPlayers = ev => { const ids = new Set(rosterIds(ev)); return sortedPlayers().filter(p => ids.has(p.id)); };
 const name = id => (state.players.find(p => p.id === id) || { name:'?' }).name;
 
@@ -455,14 +457,23 @@ function side(g, k) {
 const fmtDate = t => new Date(t).toLocaleDateString('fr-FR', { day:'numeric', month:'short', year:'numeric' });
 
 // --- Table de 5 : à chaque donne, 4 joueurs jouent (2 contre 2) et le 5e passe ; les partenaires tournent ---
-const isFive = g => !!g?.x;
-const fiveIds = g => [...g.a, ...g.b, g.x];
+// Une table de 5 garde son décompte individuel si elle passe à 4 après un départ (g.five, g.x vide)
+const isFive = g => !!g?.five;
+const leftIds = g => (g.left ?? []).map(l => l.id);
+// Joueurs actuellement à la table ; fiveIds : tous ceux qui ont marqué (y compris ceux qui sont partis)
 const gamePlayers = g => [...g.a, ...g.b, g.x].filter(Boolean);
-const fiveSeatsOf = (g, idx) => Coinche.fiveSeats(fiveIds(g), idx, g.seats);
+const fiveIds = g => [...new Set([...gamePlayers(g), ...leftIds(g)])];
+const seatIds = g => [...g.a, ...g.b, g.x];
+// Camps de la donne idx d'après les joueurs actuels ; une donne jouée garde ses joueurs (enregistrés)
+const fiveSeatsOf = (g, idx) => (g.x ? Coinche.fiveSeats(seatIds(g), idx, g.seats) : { a:g.a, b:g.b, out:null });
+const dealSeats = (g, d) => (d.a?.[0] ? { a:d.a, b:d.b, out:d.out } : fiveSeatsOf(g, d.idx));
+const dealPoints = g => Coinche.pointsByPlayer(gameDeals(g).map(d => ({ ...dealSeats(g, d), pa:d.pa, pb:d.pb })));
+// Départs : « A a quitté la table après 3 donnes (remplaçant : Z) »
+const leftNote = g => (g.left ?? []).map(l => `${esc(name(l.id))} a quitté la table${l.idx ? ` après ${l.idx} donne${l.idx > 1 ? 's' : ''}` : ''}${l.by ? ` (remplaçant : ${esc(name(l.by))})` : ''}`).join(' · ');
 // Plan de table (places fixes) : sièges dans l'ordre des aiguilles d'une montre ; pour la donne idx,
 // les partenaires de chaque camp sont face à face, celui qui passe est en pointillés
 function seatMap(g, idx) {
-  const seats = fiveSeatsOf(g, idx), order = Coinche.fixedOrder(fiveIds(g));
+  const seats = fiveSeatsOf(g, idx), order = Coinche.fixedOrder(seatIds(g));
   return `<div class="seatmap" role="img" aria-label="Plan de table">${order.map((id, i) => {
     const angle = (-90 + 72 * i) * Math.PI / 180, x = 50 + 40 * Math.cos(angle), y = 50 + 40 * Math.sin(angle);
     const role = seats.out === id ? 'out' : seats.a.includes(id) ? 'a' : 'b';
@@ -470,26 +481,33 @@ function seatMap(g, idx) {
   }).join('')}${idx !== null ? `<span class="n">donne<br>${idx + 1}</span>` : ''}</div>`;
 }
 // Camp d'une donne : à une table de 5, les joueurs de ce camp pour cette donne
-const dealSide = (g, k, idx) => (isFive(g) ? teamNames(fiveSeatsOf(g, idx)[k]) : side(g, k));
+// (après un départ, chaque donne jouée garde les joueurs qui l'ont jouée)
+function dealSide(g, k, idx) {
+  if (!isFive(g) && !g.left?.length) return side(g, k);
+  const d = gameDeals(g)[idx];
+  return teamNames((d ? dealSeats(g, d) : fiveSeatsOf(g, idx))[k]);
+}
 // Total de chaque joueur (celui qui passe ne marque rien) : définitif une fois la partie terminée, sinon en direct
 function fiveScores(g) {
   if (g.scores) return g.scores;
-  const ev = state.events.find(e => e.id === g.eventId);
-  const t = Coinche.fiveTotals(fiveIds(g), gameDeals(g), g.seats);
-  return Object.fromEntries(Object.entries(t).map(([id, v]) => [id, v.score]));
+  const sc = Object.fromEntries(Object.entries(dealPoints(g)).map(([id, v]) => [id, v.pts]));
+  for (const id of gamePlayers(g)) sc[id] ??= 0;
+  return sc;
 }
+// Classement d'une table de 5 : les 2 meilleurs totaux parmi ceux qui finissent la partie gagnent
 function fiveRanked(g) {
-  const sc = fiveScores(g), win = isPending(g) ? [] : Coinche.fiveWinners(sc);
-  return fiveIds(g).map(id => ({ id, name:name(id), pts:sc[id] ?? 0, win:win.includes(id) }))
-    .sort((x, y) => y.pts - x.pts || byName(x, y));
+  const sc = fiveScores(g), here = gamePlayers(g).filter(id => !leftIds(g).includes(id));
+  const win = isPending(g) ? [] : Coinche.fiveWinners(Object.fromEntries(here.map(id => [id, sc[id] ?? 0])));
+  return fiveIds(g).map(id => ({ id, name:name(id), pts:sc[id] ?? 0, win:win.includes(id), gone:!here.includes(id) }))
+    .sort((x, y) => x.gone - y.gone || y.pts - x.pts || byName(x, y));
 }
 // Résumé d'une table de 5 : joueurs classés avec leurs points (vainqueurs en gras), ou leurs noms avant la 1re donne
 function fiveLine(g, sep = ' · ') {
   if (isPending(g) && !gameDeals(g).length) return esc(fiveIds(g).map(name).join(', ')) + ' <span class="muted">(table de 5)</span>';
-  return fiveRanked(g).map(p => `<span class="${p.win ? 'win' : ''}">${esc(p.name)} <b>${p.pts}</b></span>`).join(sep);
+  return fiveRanked(g).map(p => `<span class="${p.win ? 'win' : ''}">${esc(p.name)} <b>${p.pts}</b>${p.gone ? ' <span class="muted">(a quitté la table)</span>' : ''}</span>`).join(sep);
 }
 // Fin de partie à 5 : nombre de donnes ramené au multiple de 5
-const fiveGoal = (ev, n) => (ev.endType === 'points' ? `objectif ${ev.endValue} pts (en fin de tour de 5 donnes)`
+const fiveGoal = (ev, n, g) => (ev.endType === 'points' ? `objectif ${ev.endValue} pts${g && !g.x ? '' : ' (en fin de tour de 5 donnes)'}`
   : `donne ${Math.min(n + 1, Coinche.fiveRounds(ev.endValue))} sur ${Coinche.fiveRounds(ev.endValue)}`);
 // Affiche une partie en une ligne : « A & B contre C & D » ou les 5 joueurs d'une table de 5
 const versus = g => (isFive(g) ? fiveLine(g) : `${side(g, 'a')} <span class="muted">contre</span> ${side(g, 'b')}`);
@@ -497,25 +515,28 @@ const versus = g => (isFive(g) ? fiveLine(g) : `${side(g, 'a')} <span class="mut
 function stats(games) {   // parties terminées uniquement
   const s = Object.fromEntries(state.players.map(p => [p.id, { id:p.id, name:p.name, pts:0, games:0, wins:0 }]));
   for (const g of games) {
+    // Celui qui part en cours de partie garde ses points, sans partie ni victoire
     if (isFive(g)) {   // table de 5 : points de chacun, victoire pour les 2 meilleurs
-      const sc = g.scores ?? {}, win = Coinche.fiveWinners(sc);
-      for (const id of fiveIds(g)) {
-        if (!s[id]) continue;
-        s[id].pts += sc[id] ?? 0; s[id].games++;
-        if (win.includes(id)) s[id].wins++;
+      for (const p of fiveRanked(g)) {
+        if (!s[p.id]) continue;
+        s[p.id].pts += p.pts;
+        if (p.gone) continue;
+        s[p.id].games++;
+        if (p.win) s[p.id].wins++;
       }
       continue;
     }
     for (const [team, mine, theirs] of [[g.a, g.sa, g.sb], [g.b, g.sb, g.sa]]) {
       for (const id of team) {
-        if (!s[id]) continue;
-        s[id].pts += mine; s[id].games++;
+        if (!s[id] || leftIds(g).includes(id)) continue;
+        s[id].pts += g.scores?.[id] ?? mine; s[id].games++;
         if (mine > theirs) s[id].wins++;
       }
     }
+    for (const id of leftIds(g)) if (s[id]) s[id].pts += g.scores?.[id] ?? 0;
   }
   // Classement : victoires d'abord, puis points
-  return Object.values(s).filter(p => p.games).sort((x, y) => y.wins - x.wins || y.pts - x.pts || byName(x, y));
+  return Object.values(s).filter(p => p.games || p.pts).sort((x, y) => y.wins - x.wins || y.pts - x.pts || byName(x, y));
 }
 
 function teamStats(ev, games) {
@@ -621,13 +642,13 @@ function applyTheme() {
 }
 
 // Événement de l'écran courant (l'accueil n'en a pas)
-const screenEvent = () => (screen === 'home' ? null : state.events.find(e => e.id === eventId) ?? null);
+const screenEvent = () => (screen === 'home' || screen === 'cumul' ? null : state.events.find(e => e.id === eventId) ?? null);
 
 function render() {
   const ev = screenEvent();
   applyTheme();
   // Feuille, écran salle, résultats et QR à imprimer : plein écran, sans titre ni onglets
-  document.body.classList.toggle('sheet', !!sheetView || ['salle', 'results', 'qr', 'table'].includes(screen));
+  document.body.classList.toggle('sheet', !!sheetView || ['salle', 'results', 'qr', 'table', 'cumul'].includes(screen));
   document.body.classList.toggle('salle', screen === 'salle' && !sheetView);
   document.body.classList.toggle('event-screen', screen === 'event' && !!ev && !sheetView);
   renderHeader(ev);
@@ -638,6 +659,7 @@ function render() {
   if (sheetView) { app.innerHTML = viewSheet(sheetView); return; }
   if (playerView && state.players.some(p => p.id === playerView)) { app.innerHTML = viewPlayer(playerView); return; }
   playerView = null;
+  if (screen === 'cumul') { app.innerHTML = viewCumul(); return; }
   if (screen !== 'home' && !ev) { app.innerHTML = loaded ? viewHome() : loading; return; }
   app.innerHTML = { home:viewHome, prepare:() => viewPrepare(ev), salle:() => viewSalle(ev), results:() => viewResults(ev),
     qr:() => viewTableQr(ev), table:() => viewTable(ev, tableNo) }[screen]?.()
@@ -745,10 +767,11 @@ function viewRanking() {
       <div>${g.stage ? `<span class="muted" style="font-size:13px">${tableLabel(g)}</span><br>` : ''}
       ${isFive(g) ? `<span class="muted" style="font-size:13px">Table de 5</span><br>${fiveLine(g, '<br>')}` : `<span class="${g.sa > g.sb ? 'win' : ''}">${side(g, 'a')} <b>${g.sa}</b></span><br>
       <span class="${g.sb > g.sa ? 'win' : ''}">${side(g, 'b')} <b>${g.sb}</b></span>`}
+      ${g.left?.length ? `<br><span class="muted" style="font-size:13px">${leftNote(g)}</span>` : ''}
       ${gameDeals(g).length ? `<br><span class="muted" style="font-size:13px">${gameDeals(g).length} donnes ·</span>
         <button class="link" style="padding:0;font-size:13px" onclick="openSheet('${g.id}')">feuille de points</button>` : ''}</div>
       ${isClosed(ev) || !isOrganizer() ? '' : `<div class="actions">
-      ${isFive(g) && !canEditPlayers(ev, g) ? '' : `<button class="link" onclick="startFix('${g.id}')">Modifier</button>`}
+      ${(isFive(g) && !canEditPlayers(ev, g)) || (g.left?.length && (isFive(g) || gameDeals(g).length)) ? '' : `<button class="link" onclick="startFix('${g.id}')">Modifier</button>`}
       ${g.stage ? '' : `<button class="ghost" onclick="delGame('${g.id}')">Supprimer</button>`}</div>`}</div>`).join('');
   const deals = dealStatsTable(ev, eventGames(ev));   // donnes des parties terminées et en cours
   return closedBanner(ev) + live + main
@@ -827,7 +850,9 @@ function matchCards(pending, ev) {
   if (ev?.entry === 'deals') return pending.map(g => dealCard(g, ev)).join('');
   return pending.map(g => isFive(g) ? dealCard(g, ev) : `<div class="card match"><h2><span>${tableLabel(g)}</span>
       ${g.stage ? '' : `<button class="ghost" onclick="cancelGame('${g.id}')">Annuler</button>`}</h2>
-      ${totalScoreForm(g)}</div>`).join('');
+      ${g.left?.length ? `<p class="muted" style="margin:0 0 6px">${leftNote(g)}</p>` : ''}
+      ${totalScoreForm(g)}
+      ${isTeamEvent(ev) || g.stage ? '' : `<p style="margin:8px 0 0;text-align:center"><button class="link" onclick="openSheet('${g.id}')">Un joueur part…</button></p>`}</div>`).join('');
 }
 
 // --- Saisie donne par donne (belote coinchée) ---
@@ -840,18 +865,19 @@ const sideShort = (g, k) => side(g, k);
 // Carte compacte dans l'onglet Parties : score en direct et accès à la feuille de points
 function dealCard(g, ev) {
   const deals = gameDeals(g);
-  if (isFive(g)) return `<div class="card match"><h2><span>${tableLabel(g)} · à 5</span>
-      ${g.stage ? '' : `<button class="ghost" onclick="cancelGame('${g.id}')">Annuler</button>`}</h2>
+  if (isFive(g)) return `<div class="card match"><h2><span>${tableLabel(g)} · ${g.x ? 'à 5' : 'passée à 4'}</span>
+      ${g.stage || deals.length ? '' : `<button class="ghost" onclick="cancelGame('${g.id}')">Annuler</button>`}</h2>
     <p style="margin:0 0 6px">${fiveLine(g)}</p>
-    <p class="muted" style="margin:0 0 8px">${deals.length} donne${deals.length > 1 ? 's' : ''} · ${fiveGoal(ev, deals.length)}
-      · passe : ${esc(name(fiveSeatsOf(g, deals.length).out))}</p>
-    ${g.seats === 'fixed' ? `<p class="muted" style="margin:-4px 0 8px">Places fixes, dans cet ordre : ${esc(Coinche.fixedOrder(fiveIds(g)).map(name).join(' → '))}</p>` : ''}
+    <p class="muted" style="margin:0 0 8px">${deals.length} donne${deals.length > 1 ? 's' : ''} · ${fiveGoal(ev, deals.length, g)}
+      ${g.x ? `· passe : ${esc(name(fiveSeatsOf(g, deals.length).out))}` : ''}</p>
+    ${g.seats === 'fixed' && g.x ? `<p class="muted" style="margin:-4px 0 8px">Places fixes, dans cet ordre : ${esc(Coinche.fixedOrder(seatIds(g)).map(name).join(' → '))}</p>` : ''}
     <button class="btn" style="width:100%" onclick="openSheet('${g.id}')">Feuille de points</button></div>`;
   const [sa, sb] = dealTotals(deals);
   const goal = ev.endType === 'points' ? `objectif ${ev.endValue} pts` : `donne ${Math.min(deals.length + 1, ev.endValue)} sur ${ev.endValue}`;
   return `<div class="card match"><h2><span>${tableLabel(g)}</span>
       ${g.stage ? '' : `<button class="ghost" onclick="cancelGame('${g.id}')">Annuler</button>`}</h2>
     <div class="totals-live"><div>${side(g, 'a')}<b>${sa}</b></div><span class="muted">${deals.length} donne${deals.length > 1 ? 's' : ''}<br>${goal}</span><div>${side(g, 'b')}<b>${sb}</b></div></div>
+    ${g.left?.length ? `<p class="muted" style="margin:0 0 6px">${leftNote(g)}</p>` : ''}
     <button class="btn" style="width:100%" onclick="openSheet('${g.id}')">Feuille de points</button>
     ${totalOpen.has(g.id)
       ? `<div style="margin-top:12px">${totalScoreForm(g)}
@@ -870,7 +896,7 @@ function dealForm(g, ev) {
   const sa = dealSide(g, 'a', deals.length), sb = dealSide(g, 'b', deals.length);
   return `<div class="card"><h2>Donne ${deals.length + 1}</h2>
     ${isFive(g) ? `<p style="margin:-4px 0 8px"><b>${sa}</b> <span class="muted">contre</span> <b>${sb}</b><br>
-      <span class="muted">${esc(name(fiveSeatsOf(g, deals.length).out))} passe son tour</span></p>` : ''}
+      ${g.x ? `<span class="muted">${esc(name(fiveSeatsOf(g, deals.length).out))} passe son tour</span>` : ''}</p>` : ''}
     <div class="field"><span>Preneur</span>${seg('taker', [['a', sa], ['b', sb]])}</div>
     <div class="field"><span>Contrat</span><select aria-label="Contrat" onchange="setDeal('${g.id}','contract',this.value)">
       <option value="">Choisir…</option>${Coinche.CONTRACTS.map(c => `<option value="${c}" ${String(d.contract) === String(c) ? 'selected' : ''}>${c === Coinche.CAPOT ? 'Capot (250)' : c}</option>`).join('')}</select></div>
@@ -884,7 +910,7 @@ function dealForm(g, ev) {
     <div class="preview" id="prev-${g.id}">${previewText(g, ev)}</div>
     <div class="err">${esc(d.err ?? '')}</div>
     <div class="row"><button class="btn" onclick="submitDeal('${g.id}')">Valider la donne</button>
-    ${deals.length ? `<button class="link fit" onclick="undoDeal('${g.id}')">Annuler la dernière</button>` : ''}</div></div>`;
+    ${canUndo(g) ? `<button class="link fit" onclick="undoDeal('${g.id}')">Annuler la dernière</button>` : ''}</div></div>`;
 }
 
 // --- Feuille de points : un écran par partie, à l'adresse #feuille/<id> (lien partageable) ---
@@ -892,6 +918,8 @@ let sheetView = null, sheetFromApp = false, loaded = false, wakeLock = null;
 function parseHash() {
   const t = location.hash.match(/^#table\/([0-9a-f]{10})\/([1-9][0-9]{0,2})$/);
   if (t) return { kind:'table', id:t[1], table:Number(t[2]) };
+  const c = location.hash.match(/^#cumul(?:\/([0-9a-f]{10}(?:,[0-9a-f]{10})*))?$/);
+  if (c) return { kind:'cumul', ids:c[1] ? c[1].split(',') : [] };
   const m = location.hash.match(/^#(evenement|preparer|feuille|salle|resultats|qr)\/([0-9a-f]{10})$/);
   return m ? { kind:m[1], id:m[2] } : { kind:'accueil' };
 }
@@ -913,7 +941,7 @@ function onRoute() {
   if (!sheetView) sheetFromApp = false;
   const id = sheetView ? state.games.find(g => g.id === sheetView)?.eventId : r.id;
   if (id && id !== eventId) selectEvent(id);
-  screen = { preparer:'prepare', accueil:'home', salle:'salle', resultats:'results', qr:'qr', table:'table' }[r.kind] ?? 'event';
+  screen = { preparer:'prepare', accueil:'home', salle:'salle', resultats:'results', qr:'qr', table:'table', cumul:'cumul' }[r.kind] ?? 'event';
   tableNo = r.table ?? null;
   playerView = null;
   keepAwake();
@@ -958,7 +986,7 @@ function dealStats(games, sideOf) {
   }
   return s;
 }
-const playerSides = (g, k, d) => (isFive(g) ? fiveSeatsOf(g, d.idx)[k] : (k === 'a' ? g.a : g.b).filter(Boolean));
+const playerSides = (g, k, d) => dealSeats(g, d)[k].filter(Boolean);
 const teamSides = (g, k) => [k === 'a' ? g.teamA : g.teamB].filter(Boolean);
 const pct = (x, n) => (n ? `${Math.round(100 * x / n)} %` : '–');
 function dealStatsTable(ev, games) {
@@ -1042,11 +1070,11 @@ function tvTable(ev, g) {
     const goal = ev.endType === 'rounds' ? Coinche.fiveRounds(ev.endValue) : null;
     const lead = deals.length ? fiveRanked(g)[0].pts : 0;
     const progress = !deals.length ? 0 : goal ? deals.length / goal : lead / ev.endValue;
-    return `<div class="tv-table"><div class="tv-table-head"><b>${tableName} · à 5</b><span>${sub}</span></div>
-      ${fiveRanked(g).map((p, i) => `<div class="tv-side ${deals.length && i < 2 ? 'lead' : ''}"><span>${esc(p.name)}</span><b>${deals.length ? p.pts : ''}</b></div>`).join('')}
+    return `<div class="tv-table"><div class="tv-table-head"><b>${tableName} · ${g.x ? 'à 5' : 'à 4'}</b><span>${sub}</span></div>
+      ${fiveRanked(g).map((p, i) => `<div class="tv-side ${deals.length && i < 2 && !p.gone ? 'lead' : ''}"><span>${esc(p.name)}${p.gone ? ' (départ)' : ''}</span><b>${deals.length ? p.pts : ''}</b></div>`).join('')}
       <div class="tv-bar"><i style="width:${Math.min(100, Math.round(100 * progress))}%"></i></div>
       <div class="tv-small">${deals.length} donne${deals.length > 1 ? 's' : ''} · ${goal ? `sur ${goal}` : `objectif ${ev.endValue} pts`}
-        · passe : ${esc(name(fiveSeatsOf(g, deals.length).out))}</div></div>`;
+        ${g.x ? `· passe : ${esc(name(fiveSeatsOf(g, deals.length).out))}` : ''}</div></div>`;
   }
   const progress = !deals.length ? 0 : ev.endType === 'rounds' ? deals.length / ev.endValue : Math.max(a, b) / ev.endValue;
   const scored = deals.length > 0;
@@ -1161,6 +1189,49 @@ function viewResults(ev) {
       <th style="text-align:left">Équipe A</th><th>Score</th><th style="text-align:left">Équipe B</th></tr>${history}</table></div></div>` : ''}`;
 }
 
+// Cumul de plusieurs événements (#cumul/<id>,<id>…) : parties, victoires et points de chaque joueur additionnés
+function viewCumul() {
+  const ids = parseHash().ids.filter(id => state.events.some(e => e.id === id));
+  const chosen = state.events.filter(e => ids.includes(e.id));
+  const total = {};
+  for (const ev of chosen) for (const p of stats(finishedGames(ev))) {
+    const t = (total[p.id] ??= { id:p.id, name:p.name, events:0, games:0, wins:0, pts:0 });
+    t.events++; t.games += p.games; t.wins += p.wins; t.pts += p.pts;
+  }
+  const st = withRanks(Object.values(total).sort((x, y) => y.wins - x.wins || y.pts - x.pts || byName(x, y)));
+  const played = chosen.reduce((n, ev) => n + finishedGames(ev).length, 0);
+  const boxes = eventsRecentFirst().map(e => `<label style="display:flex;gap:8px;align-items:center;margin:4px 0">
+    <input type="checkbox" style="width:auto" ${ids.includes(e.id) ? 'checked' : ''} onchange="toggleCumul('${e.id}', this.checked)">
+    <span>${esc(e.name)} ${ambIcon(e.ambiance)} <span class="muted">· ${fmtDate(e.createdAt)}</span></span></label>`).join('');
+  const table = !chosen.length ? '<p class="muted">Cochez au moins un événement.</p>'
+    : !st.length ? '<p class="muted">Aucune partie terminée dans ces événements.</p>'
+    : `<div class="tablewrap"><table><tr><th>#</th><th style="text-align:left">Joueur</th><th>Év.</th><th>Parties</th><th>Vict.</th><th>Points</th><th>Moy.</th></tr>
+      ${st.map(p => `<tr><td class="rank">${p.rank}</td><td style="text-align:left"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}</button></td>
+        <td>${p.events}</td><td>${p.games}</td><td class="${p.rank === 1 ? 'win' : ''}"><b>${p.wins}</b></td><td>${p.pts}</td>
+        <td>${p.games ? Math.round(p.pts / p.games) : '–'}</td></tr>`).join('')}</table></div>
+      <p class="muted" style="margin-bottom:0">Rang : victoires, puis points. Év. : événements où le joueur a des résultats. Moy. : points par partie.</p>`;
+  return `<div class="toolbar no-print"><button class="link" style="padding:0" onclick="goHome()">← Retour</button>
+      <button class="btn" onclick="window.print()">Imprimer / Enregistrer en PDF</button></div>
+    <h1 class="print-title">Cumul des événements</h1>
+    <p class="muted" style="margin-top:0">${chosen.length ? esc(chosen.map(e => e.name).join(' · ')) + ` · ${played} partie${played > 1 ? 's' : ''} jouée${played > 1 ? 's' : ''}` : 'Aucun événement choisi'}</p>
+    <div class="card no-print"><details ${cumulOpen ?? !chosen.length ? 'open' : ''}><summary onclick="cumulOpen=!this.parentElement.open">Événements additionnés (${chosen.length})</summary>${boxes}
+      <p style="margin:8px 0 0"><button class="link" style="padding:0" onclick="setCumul(state.events.map(e => e.id))">Tous</button> ·
+        <button class="link" style="padding:0" onclick="setCumul([])">Aucun</button></p></details></div>
+    <div class="card"><h2>Classement cumulé</h2>${table}</div>`;
+}
+let cumulOpen = null;   // liste des événements dépliée (null : seulement si aucun n'est choisi)
+function setCumul(ids) {
+  cumulOpen = true;
+  // L'adresse garde la sélection : lien à partager ou à mettre en favori
+  history.replaceState(null, '', '#cumul' + (ids.length ? '/' + ids.join(',') : ''));
+  render();
+}
+function toggleCumul(id, on) {
+  const ids = parseHash().ids.filter(x => x !== id);
+  // Ordre de la liste : du plus récent au plus ancien
+  setCumul(eventsRecentFirst().map(e => e.id).filter(x => ids.includes(x) || (on && x === id)));
+}
+
 // Écran d'une table (#table/<id>/<n>), ouvert par son QR fixe : la feuille de la partie qui s'y joue
 // maintenant ; au tour suivant, la nouvelle partie de la table s'affiche d'elle-même
 function viewTable(ev, n) {
@@ -1229,9 +1300,9 @@ function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onc
   let ca = 0, cb = 0;
   const rows = deals.map(x => {
     ca += x.pa; cb += x.pb;
-    const detail = [x.made ? 'fait' : 'chuté', x.points !== null ? `${x.points} pts faits` : '', x.belote ? `belote ${side(g, x.belote)}` : '']
+    const detail = [x.made ? 'fait' : 'chuté', x.points !== null ? `${x.points} pts faits` : '', x.belote ? `belote ${dealSide(g, x.belote, x.idx)}` : '']
       .filter(Boolean).join(' · ');
-    return `<tr><td>${x.idx + 1}</td><td style="text-align:left">${side(g, x.taker)} · ${x.contract === Coinche.CAPOT ? 'capot' : x.contract}${x.coinche > 1 ? ` ×${x.coinche}` : ''}
+    return `<tr><td>${x.idx + 1}</td><td style="text-align:left">${dealSide(g, x.taker, x.idx)} · ${x.contract === Coinche.CAPOT ? 'capot' : x.contract}${x.coinche > 1 ? ` ×${x.coinche}` : ''}
       <br><span class="muted">${detail}</span></td><td>${x.pa}<br><span class="muted">${ca}</span></td><td>${x.pb}<br><span class="muted">${cb}</span></td></tr>`;
   }).join('');
   const table = deals.length ? `<div class="card"><h2>Donnes</h2><table class="deals"><tr><th>#</th><th style="text-align:left">Preneur · contrat</th>
@@ -1242,13 +1313,14 @@ function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onc
         <p class="muted">Si vous ne tenez pas la feuille donne par donne.${deals.length ? ' Les donnes déjà saisies restent visibles pour mémoire ; le score final les remplace.' : ''}</p>
         ${totalScoreForm(g)}</details></div>`
     : `<div class="card">${totalScoreForm(g)}</div>`;
-  if (finished && open && deals.length && isOrganizer()) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
+  if (finished && open && canUndo(g) && isOrganizer()) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
   return back + `<div class="card ${finished ? 'champion' : ''}">
       <p class="muted" style="margin:0 0 4px">${esc(ev.name)} · ${tableLabel(g)}</p>
       <div class="totals-live"><div>${side(g, 'a')}<b>${sa}</b></div><span class="muted">${status}</span><div>${side(g, 'b')}<b>${sb}</b></div></div>
+      ${g.left?.length ? `<p class="muted" style="margin:0 0 4px">${leftNote(g)} : ses points des donnes jouées restent acquis, sans partie ni victoire.</p>` : ''}
       ${rulesNote(ev).replace('<p class="muted">', '<p class="muted" style="margin:0">')}
       ${isClosed(ev) ? '<p class="muted" style="margin:6px 0 0">🔒 Événement clos : consultation seule.</p>' : ''}
-    </div>` + action + table
+    </div>` + action + leaveCard(g, ev) + table
     + `<p><button class="link" style="padding:0" onclick="shareSheet('${g.id}')">Partager le lien de cette feuille</button> ·
       <button class="link" style="padding:0" onclick="sheetQr=!sheetQr;render()">${sheetQr ? 'masquer le QR code' : 'QR code'}</button></p>`
     + (sheetQr ? `<div class="card qr" style="text-align:center">${qrSvg(appUrl('feuille/' + g.id))}
@@ -1258,46 +1330,116 @@ function viewSheet(id, back = `<button class="link" style="padding:0 0 12px" onc
 // Feuille de points d'une table de 5 : total de chaque joueur et détail des donnes
 function fiveSheet(g, ev) {
   const deals = gameDeals(g), finished = !isPending(g), open = !isClosed(ev);
-  const totals = Coinche.fiveTotals(fiveIds(g), deals, g.seats);
+  const totals = dealPoints(g);
   const ranked = fiveRanked(g);
-  const goal = fiveGoal(ev, deals.length);
+  const goal = fiveGoal(ev, deals.length, g);
   const status = finished ? `Vainqueurs : ${esc(ranked.filter(p => p.win).map(p => p.name).join(' & ') || 'aucun (égalité)')}` : goal[0].toUpperCase() + goal.slice(1);
   const board = `<table><tr><th>#</th><th style="text-align:left">Joueur</th><th>Donnes jouées</th><th>Points</th></tr>
-    ${ranked.map((p, i) => `<tr><td class="rank">${i + 1}</td><td style="text-align:left" class="${p.win ? 'win' : ''}">${esc(p.name)}</td>
-      <td>${totals[p.id].played}</td><td><b>${p.pts}</b></td></tr>`).join('')}</table>`;
+    ${ranked.map((p, i) => `<tr><td class="rank">${p.gone ? '' : i + 1}</td><td style="text-align:left" class="${p.win ? 'win' : ''}">${esc(p.name)}${p.gone ? ' <span class="muted">(a quitté la table)</span>' : ''}</td>
+      <td>${totals[p.id]?.played ?? 0}</td><td><b>${p.pts}</b></td></tr>`).join('')}</table>`;
   const rows = deals.map(x => {
-    const seats = fiveSeatsOf(g, x.idx);
+    const seats = dealSeats(g, x);
     const detail = [x.made ? 'fait' : 'chuté', x.points !== null ? `${x.points} pts faits` : '', x.belote ? `belote ${teamNames(seats[x.belote])}` : '']
       .filter(Boolean).join(' · ');
     return `<tr><td>${x.idx + 1}</td><td style="text-align:left">${teamNames(seats[x.taker])} · ${x.contract === Coinche.CAPOT ? 'capot' : x.contract}${x.coinche > 1 ? ` ×${x.coinche}` : ''}
-      <br><span class="muted">${detail} · ${esc(name(seats.out))} passe</span></td>
+      <br><span class="muted">${detail}${seats.out ? ` · ${esc(name(seats.out))} passe` : ''}</span></td>
       <td>${x.pa}<br><span class="muted">${teamNames(seats.a)}</span></td><td>${x.pb}<br><span class="muted">${teamNames(seats.b)}</span></td></tr>`;
   }).join('');
   const table = deals.length ? `<div class="card"><h2>Donnes</h2><table class="deals"><tr><th>#</th><th style="text-align:left">Preneur · contrat</th>
     <th>Camp 1</th><th>Camp 2</th></tr>${rows}</table></div>` : '';
-  const plan = g.seats === 'fixed' ? `<div class="card"><h2>Plan de table</h2>
+  const plan = g.seats === 'fixed' && g.x ? `<div class="card"><h2>Plan de table</h2>
     <p style="margin:0">${deals.length || finished ? 'Gardez vos places toute la partie.'
       : '<b>Placez-vous dans cet ordre</b>, dans le sens des aiguilles d\'une montre, et gardez vos places toute la partie :'}
-      ${esc(Coinche.fixedOrder(fiveIds(g)).map(name).join(' → '))}.</p>
+      ${esc(Coinche.fixedOrder(seatIds(g)).map(name).join(' → '))}.</p>
     ${seatMap(g, finished ? null : deals.length)}
     ${finished ? '' : '<p class="muted" style="margin:0;text-align:center">En couleur et en blanc : les deux camps de la donne.</p>'}</div>` : '';
   let action = '';
   if (!finished && open) action = dealForm(g, ev);
-  if (finished && open && deals.length && isOrganizer()) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
+  if (finished && open && canUndo(g) && isOrganizer()) action = `<p><button class="link" style="padding:0" onclick="undoDeal('${g.id}')">Annuler la dernière donne (reprendre la partie)</button></p>`;
   return `<div class="card ${finished ? 'champion' : ''}">
-      <p class="muted" style="margin:0 0 4px">${esc(ev.name)} · ${tableLabel(g)} · table de 5</p>
+      <p class="muted" style="margin:0 0 4px">${esc(ev.name)} · ${tableLabel(g)} · table de 5${g.x ? '' : ', passée à 4'}</p>
       <p style="margin:0 0 8px"><b>${status}</b></p>${board}
-      <p class="muted" style="margin:6px 0 0">${g.seats === 'fixed'
-        ? 'Places fixes : à chaque donne, un joueur passe son tour et laisse sa place vide ; les partenaires sont face à face.'
-        : 'À chaque donne, un joueur passe son tour et les partenaires tournent : sur 5 donnes, chacun passe une fois et joue une fois avec chacun des autres.'}
-        Chacun marque les points de son camp ; celui qui passe ne marque rien. Les 2 meilleurs totaux marquent une victoire.</p>
+      ${g.left?.length ? `<p class="muted" style="margin:6px 0 0">${leftNote(g)} : ses points des donnes jouées restent acquis, sans partie ni victoire.${g.x ? '' : ' Les 4 restants jouent sans que personne ne passe.'}</p>` : ''}
+      <p class="muted" style="margin:6px 0 0">${!g.x
+        ? 'Chacun marque les points de son camp sur les donnes jouées. Les 2 meilleurs totaux parmi ceux qui finissent marquent une victoire.'
+        : (g.seats === 'fixed'
+          ? 'Places fixes : à chaque donne, un joueur passe son tour et laisse sa place vide ; les partenaires sont face à face.'
+          : 'À chaque donne, un joueur passe son tour et les partenaires tournent : sur 5 donnes, chacun passe une fois et joue une fois avec chacun des autres.')
+          + ' Chacun marque les points de son camp ; celui qui passe ne marque rien. Les 2 meilleurs totaux marquent une victoire.'}</p>
       ${rulesNote(ev).replace('<p class="muted">', '<p class="muted" style="margin:6px 0 0">')}
       ${isClosed(ev) ? '<p class="muted" style="margin:6px 0 0">🔒 Événement clos : consultation seule.</p>' : ''}
-    </div>` + plan + action + table
+    </div>` + plan + action + leaveCard(g, ev) + table
     + `<p><button class="link" style="padding:0" onclick="shareSheet('${g.id}')">Partager le lien de cette feuille</button> ·
       <button class="link" style="padding:0" onclick="sheetQr=!sheetQr;render()">${sheetQr ? 'masquer le QR code' : 'QR code'}</button></p>`
     + (sheetQr ? `<div class="card qr" style="text-align:center">${qrSvg(appUrl('feuille/' + g.id))}
       <p class="muted" style="margin-bottom:0">À scanner pour ouvrir cette feuille sur un autre téléphone</p></div>` : '');
+}
+
+// Une donne jouée avant un départ ne s'annule plus (la partie a changé de joueurs depuis)
+const canUndo = g => { const n = gameDeals(g).length; return n > 0 && !(g.left ?? []).some(l => l.idx >= n); };
+// --- Un joueur part en cours de partie ---
+let leaveDraft = {};   // par partie : { player, mode, name, sa, sb, replan, err }
+// Tours suivants entièrement à venir (rien de commencé) : ils peuvent être replanifiés sans lui
+function laterRounds(g) {
+  if (g.round === null || g.round === undefined) return [];
+  const games = state.games.filter(x => x.eventId === g.eventId && x.round > g.round);
+  const started = new Set(games.filter(x => !isPending(x) || gameDeals(x).length).map(x => x.round));
+  return [...new Set(games.map(x => x.round))].filter(r => !started.has(r));
+}
+function leaveCard(g, ev) {
+  if (!isPending(g) || isClosed(ev) || isTeamEvent(ev) || g.stage) return '';
+  const d = leaveDraft[g.id];
+  if (!d) return `<p style="margin:0 0 12px"><button class="link" style="padding:0" onclick="leaveDraft['${g.id}']={mode:'replace',name:'',sa:'',sb:'',replan:true};render()">Un joueur part en cours de partie…</button></p>`;
+  const n = gameDeals(g).length, here = gamePlayers(g).filter(id => !leftIds(g).includes(id));
+  const set = (k, v) => `leaveDraft['${g.id}'].${k}=${v}`;
+  const seg = (k, options) => `<div class="seg">${options.map(([v, label]) =>
+    `<button type="button" class="${d[k] === v ? 'on' : ''}" onclick="${set(k, `'${v}'`)};render()">${esc(label)}</button>`).join('')}</div>`;
+  const modes = [['replace', 'Remplacé'], ...(g.x ? [['four', 'Continuer à 4']] : []), ['stop', 'Arrêter ici']];
+  const help = { replace:'Le remplaçant prend sa place et marque à partir de son arrivée ; la partie continue.',
+    four:'Les 4 restants continuent en 2 contre 2, sans que personne ne passe. Chacun garde ses points.',
+    stop:'La partie se termine au score actuel et compte au classement (égalité : pas de vainqueur).' }[d.mode];
+  const atTable = new Set(fiveIds(g));
+  const others = sortedPlayers().filter(p => !atTable.has(p.id));
+  // Score saisi à la fin (pas de donnes) : score au moment du départ
+  const needScore = !n && !isFive(g) && d.mode !== 'four';
+  const scoreIn = k => `<input type="number" inputmode="numeric" min="0" step="${scoreStep()}" placeholder="Points" value="${esc(d[k])}"
+    aria-label="Score au départ ${k === 'sa' ? 'équipe A' : 'équipe B'}" oninput="${set(k, 'this.value')}">`;
+  const later = laterRounds(g);
+  const substituteIsNew = d.mode === 'replace' && d.name.trim() && !rosterPlayers(ev).some(p => p.name.toLowerCase() === d.name.trim().toLowerCase());
+  return `<form class="card" onsubmit="doLeave(event,'${g.id}')"><h2>Un joueur part</h2>
+    <div class="field"><span>Qui part ?</span><div class="seg">${here.map(id => `<button type="button" class="${d.player === id ? 'on' : ''}"
+      onclick="${set('player', `'${id}'`)};render()">${esc(name(id))}</button>`).join('')}</div></div>
+    <div class="field"><span>Et ensuite ?</span>${seg('mode', modes)}</div>
+    <p class="muted" style="margin:-4px 0 8px">${help} ${d.player ? `${esc(name(d.player))} garde ses points${n ? ` des ${n} donne${n > 1 ? 's' : ''} jouée${n > 1 ? 's' : ''}` : ''}, sans partie ni victoire au classement.` : ''}</p>
+    ${d.mode === 'replace' ? `<div class="field"><span>Remplaçant</span><input placeholder="Nom du remplaçant" aria-label="Nom du remplaçant" maxlength="40"
+      autocomplete="off" list="leave-players" value="${esc(d.name)}" oninput="${set('name', 'this.value')}">
+      <datalist id="leave-players">${others.map(o => `<option value="${esc(o.name)}">`).join('')}</datalist></div>` : ''}
+    ${needScore ? `<div class="field"><span>Score au moment du départ${d.mode === 'stop' ? ' (score final)' : ' (facultatif)'}</span></div>
+      <div class="side"><span>${side(g, 'a')}</span>${scoreIn('sa')}</div><div class="side"><span>${side(g, 'b')}</span>${scoreIn('sb')}</div>
+      ${d.mode === 'replace' ? '<p class="muted" style="margin:0 0 8px">Il garde le score de son camp à son départ ; son remplaçant marquera le reste.</p>' : ''}` : ''}
+    ${later.length ? `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" style="width:auto;margin-top:3px"
+      ${d.replan ? 'checked' : ''} onchange="${set('replan', 'this.checked')}"><span>Replanifier les tours suivants (${later.length}) sans lui<br>
+      <span class="muted">${d.mode === 'replace' ? 'Seulement si le remplaçant joue déjà dans l\'événement ; un nouveau venu prend simplement sa place dans les tours suivants.'
+        : 'Les tables sont refaites avec les joueurs présents (tables de 5 ou repos si besoin).'}</span></span></label>` : ''}
+    <div class="err">${esc(d.err ?? '')}</div>
+    <div class="row"><button class="btn">Valider</button>
+      <button type="button" class="ghost fit" onclick="delete leaveDraft['${g.id}'];render()">Annuler</button></div></form>`;
+}
+function doLeave(e, id) {
+  e.preventDefault();
+  const g = state.games.find(x => x.id === id), d = leaveDraft[id];
+  const fail = msg => { d.err = msg; render(); };
+  if (!d.player) return fail('Choisissez le joueur qui part.');
+  const body = { player:d.player, mode:d.mode, idx:gameDeals(g).length, replan:!!d.replan && laterRounds(g).length > 0 };
+  if (d.mode === 'replace') {
+    if (!d.name.trim()) return fail('Indiquez le nom du remplaçant.');
+    body.by = { name:d.name.trim() };
+  }
+  if (d.sa !== '' || d.sb !== '') Object.assign(body, { sa:d.sa, sb:d.sb });
+  const who = name(d.player);
+  act(async () => { const r = await api('POST', `games/${id}/leave`, body); delete leaveDraft[id]; return r; },
+    r => `${who} a quitté la table${d.mode === 'replace' ? ` : ${d.name.trim()} prend sa place` : d.mode === 'four' ? ' : la table continue à 4' : ' : partie arrêtée'}.`
+      + (r?.replanned ? ` Tours ${r.replanned.from} à ${r.replanned.to} replanifiés.` : ''));
 }
 
 function draftDeal(d) {
@@ -1517,8 +1659,9 @@ function viewUpcoming(ev, round) {
   ${later.some(g => g.stage) ? '' : `<button class="ghost" style="margin-top:8px;padding-left:0" onclick="deletePlan()">Supprimer les tours non joués</button>`}</div>`;
 }
 
+const planDefault = ev => rosterIds(ev).filter(id => !goneIds(ev).includes(id));
 function viewPlanner(ev) {
-  const chosen = (planDraft.players ?? rosterIds(ev)).filter(id => rosterIds(ev).includes(id));
+  const chosen = (planDraft.players ?? planDefault(ev)).filter(id => rosterIds(ev).includes(id));
   const n = chosen.length;
   const adhoc = eventGames(ev).some(g => isPending(g) && g.round === null);
   // Tables de 5 plutôt que du repos : autant que le reste de la division par 4 (9 → 1, 10 → 2, 15 → 3), si possible
@@ -1549,7 +1692,7 @@ function viewPlanner(ev) {
   </details>${planDraft.msg ? `<p class="ok" style="margin:8px 0 0">${esc(planDraft.msg)}</p>` : ''}</div>`;
 }
 function togglePlanPlayer(id, on) {
-  const cur = new Set(planDraft.players ?? rosterIds(currentEvent()));
+  const cur = new Set(planDraft.players ?? planDefault(currentEvent()));
   on ? cur.add(id) : cur.delete(id);
   planDraft.players = [...cur];
   planDraft.msg = '';
@@ -1558,7 +1701,7 @@ function togglePlanPlayer(id, on) {
 function planAll(on) { planDraft.players = on ? null : []; planDraft.msg = ''; render(); }
 function makePlan() {
   const ev = currentEvent();
-  const players = (planDraft.players ?? rosterIds(ev)).filter(id => rosterIds(ev).includes(id));
+  const players = (planDraft.players ?? planDefault(ev)).filter(id => rosterIds(ev).includes(id));
   const rounds = Number(planDraft.rounds);
   if (!Number.isInteger(rounds) || rounds < 1 || rounds > 30) return toast('Nombre de tours : entre 1 et 30.', true);
   act(async () => {
@@ -1628,7 +1771,7 @@ function finishGame(id) {
   }, 'Score enregistré');
 }
 // Modifier une partie enregistrée : joueurs (partie individuelle hors tournoi) et score (partie à 4)
-const canEditPlayers = (ev, g) => !isTeamEvent(ev) && !g.stage;
+const canEditPlayers = (ev, g) => !isTeamEvent(ev) && !g.stage && !g.left?.length;
 const FIX_SLOTS = ['a1', 'a2', 'b1', 'b2', 'x'];
 function fixRow(g) {
   const f = fix[g.id], ev = currentEvent();
@@ -1698,7 +1841,8 @@ function viewPlayers(ev) {
   const roster = rosterPlayers(ev);
   const inRoster = new Set(roster.map(p => p.id));
   const others = sortedPlayers().filter(p => !inRoster.has(p.id));
-  const list = roster.map(p => `<div class="game"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}</button>
+  const gone = new Set(goneIds(ev));
+  const list = roster.map(p => `<div class="game"><button class="name" onclick="showPlayer('${p.id}')">${esc(p.name)}${gone.has(p.id) ? ' <span class="tag">départ</span>' : ''}</button>
     <div class="actions"><button class="link" onclick="renamePlayer('${p.id}')">Renommer</button>
     ${isClosed(ev) ? '' : `<button class="link" onclick="openReplace('${p.id}')">Remplacer</button>
       <button class="ghost" onclick="unenroll('${p.id}')">Retirer</button>`}</div></div>
@@ -1796,7 +1940,7 @@ function dealLine(id) {
 function viewPlayer(id) {
   const me = state.players.find(p => p.id === id);
   const back = `<button class="link" style="padding:0 0 12px" onclick="closePlayer()">← Retour</button>`;
-  const mine = g => gamePlayers(g).includes(id);
+  const mine = g => gamePlayers(g).includes(id) || leftIds(g).includes(id);
   const total = { games:0, wins:0, pts:0 };
   const sections = eventsRecentFirst().map(ev => {
     const games = eventGames(ev).filter(mine);
@@ -1807,11 +1951,19 @@ function viewPlayer(id) {
     const when = g => g.finishedAt ?? Number.MAX_SAFE_INTEGER;
     games.sort((x, y) => when(y) - when(x));
     const rows = games.map(g => {
+      const leftMe = (g.left ?? []).find(l => l.id === id);
+      if (leftMe && !isFive(g)) {   // parti en cours de partie : ses points, sans victoire
+        const pts = g.scores?.[id];
+        return `<div class="game clickable" onclick="openSheet('${g.id}')"><div>${leftNote({ left:[leftMe] })}${pts !== undefined ? `<br><b>${pts}</b> pts` : ''}</div>
+          <span class="res n">Départ</span></div>`;
+      }
       if (isFive(g)) {   // table de 5 : pas de partenaire fixe
         const others = `table de 5 avec ${esc(fiveIds(g).filter(x => x !== id).map(name).join(', '))}`;
         if (isPending(g)) return `<div class="game clickable" onclick="openSheet('${g.id}')"><div>${others}</div><span class="tag">${tableLabel(g)}</span></div>`;
         const ranked = fiveRanked(g), me = ranked.find(p => p.id === id), pos = ranked.indexOf(me) + 1;
-        return `<div class="game clickable" onclick="openSheet('${g.id}')"><div>${others}<br><b>${me.pts}</b> pts · ${pos}<sup>${pos === 1 ? 'er' : 'e'}</sup> sur 5</div>
+        if (me.gone || leftMe) return `<div class="game clickable" onclick="openSheet('${g.id}')"><div>${others}<br><b>${me.pts}</b> pts</div>
+          <span class="res n">Départ</span></div>`;
+        return `<div class="game clickable" onclick="openSheet('${g.id}')"><div>${others}<br><b>${me.pts}</b> pts · ${pos}<sup>${pos === 1 ? 'er' : 'e'}</sup> sur ${ranked.filter(p => !p.gone).length}</div>
           <span class="res ${me.win ? 'v' : 'd'}">${me.win ? 'Victoire' : 'Défaite'}</span></div>`;
       }
       const [team, opp] = g.a.includes(id) ? [g.a, g.b] : [g.b, g.a];
@@ -1843,6 +1995,8 @@ const MODE_HELP = {
   individual: 'Les partenaires changent à chaque partie ; classement par joueur.',
   team: 'Paires fixes inscrites au départ ; classement par équipe, tournoi possible (poules puis phase finale).',
 };
+const cumulLink = () => (state.events.length > 1 ? `<p style="text-align:center"><button class="link" onclick="location.hash='cumul'">
+  Cumul de plusieurs événements</button></p>` : '');
 function viewHome() {
   const list = eventsRecentFirst().map(e => {
     const n = e.played, todo = e.todo;
@@ -1869,7 +2023,7 @@ function viewHome() {
       <button class="link" style="padding:0" onclick="lock()">verrouiller</button></p>`
     : unlockForm('Créer, préparer et gérer les événements est réservé à l\'organisateur. Consulter et saisir les scores reste ouvert.');
   if (!isOrganizer()) return `<div class="card"><h2>Événements (${state.events.length})</h2>
-    ${list || '<span class="muted">Aucun événement pour l\'instant.</span>'}</div>` + organizer;
+    ${list || '<span class="muted">Aucun événement pour l\'instant.</span>'}</div>` + cumulLink() + organizer;
   return `<div class="card"><h2>Nouvel événement</h2>
     <form onsubmit="addEvent(event)"><input id="ename" placeholder="Ex. Tournoi de Noël" aria-label="Nom de l'événement" maxlength="40" autocomplete="off">
     <div class="row" style="margin-top:8px"><select id="emode" aria-label="Mode"
@@ -1880,7 +2034,7 @@ function viewHome() {
     <p class="muted" id="emode-help" style="margin-bottom:0">${MODE_HELP.individual}</p></div>
     <div class="card"><h2>Événements (${state.events.length})</h2>${list || '<span class="muted">Aucun événement pour l\'instant : créez-en un ci-dessus.</span>'}
     ${list ? '<p class="muted" style="margin-bottom:0">Touchez un événement pour jouer ; « Préparer » règle ses paramètres et ses joueurs.</p>' : ''}</div>`
-    + organizer;
+    + cumulLink() + organizer;
 }
 // Paramètres de partie de l'événement en préparation (brouillon jusqu'à l'enregistrement)
 let settingsDraft = null;
