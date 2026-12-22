@@ -277,7 +277,7 @@ function createApp(db, options = {}) {
       (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NOT NULL) AS played,
       (SELECT COUNT(*) FROM games g WHERE g.event_id = e.id AND g.sa IS NULL) AS todo
       FROM events e ORDER BY created_at, rowid`).all().map(e => ({ ...e, rounding: !!e.rounding }));
-    const base = { events, protected: !!adminPin };
+    const base = { events, protected: !!adminPin, jeuUrl: options.jeuUrl || null };
     if (scope === 'home') return { ...base, players: [], games: [], rests: [], teams: [], deals: [], roster: [] };
     const only = scope ? ' WHERE event_id = ?' : '';
     const args = scope ? [scope] : [];
@@ -1056,10 +1056,12 @@ function createApp(db, options = {}) {
       const count = db.prepare('SELECT COUNT(*) AS n FROM deals WHERE game_id = ?').get(g.id).n;
       if (body.idx !== count) throw new HttpError(409, 'Une donne vient d\'être saisie sur un autre appareil : vérifiez le score avant de continuer.');
       const deal = { taker: body.taker, contract: Number(body.contract), coinche: Number(body.coinche ?? 1), belote: body.belote ?? null,
-        points: body.points === undefined || body.points === null || body.points === '' ? null : Number(body.points), made: body.made };
+        points: body.points === undefined || body.points === null || body.points === '' ? null : Number(body.points), made: body.made,
+        decided: body.decided === true };   // donne jouée en ligne : contrat fait ou chuté établi par le jeu
       const settings = scoring(ev);
       const err = coinche.checkDeal(deal, settings);
       if (err) throw new HttpError(400, err);
+      if (deal.decided && typeof deal.made !== 'boolean') throw new HttpError(400, 'Indiquez si le contrat est fait ou chuté.');
       const { pa, pb, made } = coinche.scoreDeal(deal, settings);
       const seats = seatsFor(g, count);
       transaction(() => {
@@ -1173,7 +1175,8 @@ if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const dbPath = process.env.DB_PATH || path.join(__dirname, 'data', 'belote.db');
   const db = openDb(dbPath);
-  const server = createApp(db, { adminPin: process.env.ADMIN_PIN });
+  // JEU_URL : adresse publique du jeu en ligne (bouton « Jouer en ligne » sur les tables)
+  const server = createApp(db, { adminPin: process.env.ADMIN_PIN, jeuUrl: process.env.JEU_URL });
   server.listen(port, () => console.log(`Belote score sur :${port} (db: ${dbPath})${process.env.ADMIN_PIN ? ', code organisateur actif' : ''}`));
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { server.close(); db.close(); process.exit(0); });
 }

@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<title>Belote en ligne</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --felt:#1b5e3b; --felt-dark:#14472c; --ink:#1d2320; --paper:#fbfaf6; --muted:#6b756f; --accent:#f2c14e;
+    --red:#c0392b; --black:#1d2320; --ok:#2e7d4f; --bad:#b03a2e; --line:rgba(255,255,255,.18);
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; }
+  body { font:16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:#f3f6f4; background:var(--felt-dark);
+    min-height:100vh; -webkit-tap-highlight-color:transparent; }
+  main { max-width:560px; margin:0 auto; padding:12px 12px calc(16px + env(safe-area-inset-bottom)); }
+  h1 { font-size:22px; margin:6px 0 12px; }
+  h2 { font-size:17px; margin:0 0 8px; }
+  a { color:var(--accent); }
+  button { font:inherit; cursor:pointer; border:0; border-radius:10px; }
+  .btn { background:var(--accent); color:#2b2200; font-weight:700; padding:10px 16px; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .ghost { background:rgba(255,255,255,.12); color:#fff; padding:9px 14px; }
+  .link { background:none; color:var(--accent); padding:4px 0; text-decoration:underline; }
+  .panel { background:rgba(0,0,0,.22); border:1px solid var(--line); border-radius:14px; padding:12px; margin:0 0 12px; }
+  .muted { color:#b9c7bf; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; }
+  .list button { display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; text-align:left; padding:12px; margin:0 0 6px;
+    background:rgba(255,255,255,.1); color:#fff; }
+  .list button:disabled { opacity:.5; cursor:default; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:rgba(255,255,255,.15); white-space:nowrap; }
+  .tag.me { background:var(--accent); color:#2b2200; }
+  input { font:inherit; padding:9px 10px; border-radius:10px; border:1px solid var(--line); background:rgba(0,0,0,.25); color:#fff; width:100%; }
+
+  /* Barre du haut */
+  .top { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; }
+  .scores { display:flex; gap:6px; }
+  .score { background:rgba(0,0,0,.28); border-radius:10px; padding:4px 10px; text-align:center; min-width:72px; }
+  .score b { display:block; font-size:20px; line-height:1.1; }
+  .score small { color:#b9c7bf; font-size:11px; }
+  .score.mine { outline:2px solid var(--accent); }
+  .contract { text-align:center; margin:0 0 8px; min-height:24px; }
+  .contract b { color:var(--accent); }
+
+  /* Tapis */
+  .table { position:relative; aspect-ratio:1/0.9; background:radial-gradient(ellipse at center, #237249 0%, var(--felt) 55%, var(--felt-dark) 100%);
+    border-radius:22px; border:2px solid rgba(255,255,255,.12); margin-bottom:10px; }
+  .seat { position:absolute; text-align:center; font-size:14px; max-width:34%; }
+  .seat .who { display:inline-flex; gap:4px; align-items:center; padding:3px 8px; border-radius:99px; background:rgba(0,0,0,.35); }
+  .seat.turn .who { background:var(--accent); color:#2b2200; font-weight:700; }
+  .seat .dot { width:8px; height:8px; border-radius:50%; background:#8a948f; display:inline-block; }
+  .seat .dot.on { background:#5fe08f; }
+  .seat .bubble { display:block; margin-top:4px; font-size:13px; color:#fff; background:rgba(255,255,255,.18); border-radius:8px; padding:2px 6px; }
+  .seat .dealer { font-size:11px; background:#fff; color:#1d2320; border-radius:99px; padding:0 5px; font-weight:700; }
+  .s0 { bottom:6px; left:50%; transform:translateX(-50%); }
+  .s1 { left:6px; top:50%; transform:translateY(-50%); }
+  .s2 { top:6px; left:50%; transform:translateX(-50%); }
+  .s3 { right:6px; top:50%; transform:translateY(-50%); }
+  .center { position:absolute; inset:24% 26%; }
+  .center .card { position:absolute; }
+  .c0 { bottom:0; left:50%; transform:translateX(-50%); }
+  .c1 { left:0; top:50%; transform:translateY(-50%) rotate(-6deg); }
+  .c2 { top:0; left:50%; transform:translateX(-50%); }
+  .c3 { right:0; top:50%; transform:translateY(-50%) rotate(6deg); }
+  .center.old { opacity:.45; }
+  .center .note { position:absolute; inset:auto 0 -26px; text-align:center; font-size:12px; color:#dfe9e3; }
+
+  /* Cartes */
+  .card { width:52px; height:74px; border-radius:7px; background:var(--paper); color:var(--black); box-shadow:0 2px 6px rgba(0,0,0,.35);
+    display:inline-flex; flex-direction:column; justify-content:space-between; padding:4px 5px; font-weight:700; user-select:none; }
+  .card.red { color:var(--red); }
+  .card .r { font-size:16px; line-height:1.05; text-align:center; align-self:flex-start; }
+  .card .s { font-size:22px; line-height:1; align-self:flex-end; }
+  .hand { display:flex; justify-content:center; padding:14px 4px 6px; min-height:100px; }
+  .hand .card { margin-left:-14px; width:56px; height:80px; transition:transform .12s; border:2px solid transparent; }
+  .hand .card:first-child { margin-left:0; }
+  .hand .card.no { filter:brightness(.62); }
+  .hand .card.sel { transform:translateY(-14px); border-color:var(--accent); }
+  .hand.mine-turn .card:not(.no) { cursor:pointer; }
+  .mini .card { width:30px; height:42px; padding:2px 3px; margin:1px; }
+  .mini .card .r { font-size:10px; } .mini .card .s { display:none; }
+
+  /* Enchères */
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; }
+  .chips button { background:rgba(255,255,255,.12); color:#fff; padding:8px 10px; min-width:46px; }
+  .chips button.on { background:var(--accent); color:#2b2200; font-weight:700; }
+  .chips .suit-H, .chips .suit-D { color:#ff8a7a; }
+  .chips button.on.suit-H, .chips button.on.suit-D { color:var(--red); }
+
+  .toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#111; color:#fff; padding:10px 16px;
+    border-radius:10px; max-width:90%; z-index:9; box-shadow:0 4px 14px rgba(0,0,0,.4); }
+  .toast.err { background:var(--bad); }
+  .result.ok b.big { color:#7ff0a9; } .result.ko b.big { color:#ff9c8f; }
+  .big { font-size:20px; }
+  .log { font-size:13px; color:#c9d6cf; margin:0; padding-left:18px; }
+  table.hist { width:100%; border-collapse:collapse; font-size:13px; }
+  table.hist td, table.hist th { padding:4px; border-bottom:1px solid var(--line); text-align:center; }
+</style>
+</head>
+<body>
+<main id="app"><p class="muted">Chargement…</p></main>
+<script>
+'use strict';
+const SUIT = { S:'♠', H:'♥', D:'♦', C:'♣' };
+const RANK = { J:'V', Q:'D', K:'R', A:'A' };
+const TRUMP = { S:'♠ pique', H:'♥ cœur', D:'♦ carreau', C:'♣ trèfle', TA:'tout atout', SA:'sans atout' };
+const TRUMP_SHORT = { S:'♠', H:'♥', D:'♦', C:'♣', TA:'TA', SA:'SA' };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const suitOf = c => c.slice(-1), rankOf = c => c.slice(0, -1);
+// Valeur et couleur en haut à gauche (visibles même quand les cartes se chevauchent), grande couleur en bas à droite
+const cardHtml = (c, cls = '', attrs = '') => `<span class="card ${'HD'.includes(suitOf(c)) ? 'red' : ''} ${cls}" ${attrs}
+  aria-label="${esc((RANK[rankOf(c)] ?? rankOf(c)) + ' ' + SUIT[suitOf(c)])}"><span class="r">${RANK[rankOf(c)] ?? rankOf(c)}<br>${SUIT[suitOf(c)]}</span><span class="s">${SUIT[suitOf(c)]}</span></span>`;
+const contractText = c => `${c.value === 250 ? 'Capot' : c.value} ${TRUMP[c.trump]}`;
+
+let view = null, source = null, eventData = null, selected = null, bidDraft = { value:null, trump:null }, adminPin = '', claims = null;
+let busy = false;
+
+function toast(msg, err) {
+  document.querySelector('.toast')?.remove();
+  const el = document.createElement('div');
+  el.className = 'toast' + (err ? ' err' : '');
+  el.textContent = msg;
+  document.body.append(el);
+  setTimeout(() => el.remove(), 3500);
+}
+async function api(method, url, body, headers = {}) {
+  const r = await fetch(url, { method, headers: { 'Content-Type':'application/json', ...headers }, body: body && JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Erreur');
+  return data;
+}
+
+// --- Navigation : #e/<événement> (qui suis-je, mes tables) ; #t/<partie> (la table) ---
+function route() {
+  const m = location.hash.match(/^#(e|t)\/([0-9a-f]{10})$/);
+  source?.close(); source = null; view = null; selected = null;
+  if (!m) return renderHome();
+  if (m[1] === 'e') return loadEvent(m[2]);
+  openTable(m[2]);
+}
+addEventListener('hashchange', route);
+
+function renderHome() {
+  document.getElementById('app').innerHTML = `<h1>Belote en ligne</h1>
+    <div class="panel"><p>Ouvrez le lien de votre événement ou de votre table, envoyé par l'organisateur
+    (bouton « Jouer en ligne » de l'application de score).</p></div>`;
+}
+
+// --- Événement : « Qui êtes-vous ? » puis mes tables ---
+async function loadEvent(id) {
+  try { eventData = await api('GET', `api/events/${id}`); }
+  catch (e) { document.getElementById('app').innerHTML = `<div class="panel">${esc(e.message)}</div>`; return; }
+  renderEvent();
+}
+function renderEvent() {
+  const d = eventData, app = document.getElementById('app');
+  let html = `<h1>${esc(d.event.name)}</h1>`;
+  if (d.event.closed) html += '<div class="panel">🔒 Événement clos.</div>';
+  if (!d.me) {
+    html += `<div class="panel"><h2>Qui êtes-vous ?</h2>
+      <p class="muted" style="margin-top:0">Touchez votre nom. <b>Ce choix est définitif sur ce téléphone</b> : seul l'organisateur peut le défaire.</p>
+      <div class="list">${d.players.map(p => `<button ${p.claimed ? 'disabled' : ''} onclick="claim('${p.id}')">
+        <span>${esc(p.name)}</span>${p.claimed ? '<span class="tag">déjà pris</span>' : ''}</button>`).join('') || '<p class="muted">Aucun joueur inscrit.</p>'}</div></div>`;
+  } else {
+    html += `<div class="panel"><p style="margin:0">Vous êtes <b>${esc(d.meName)}</b> sur ce téléphone.</p></div>`;
+  }
+  const mine = d.games.filter(g => g.mine), others = d.games.filter(g => !g.mine);
+  const gameBtn = g => `<button onclick="location.hash='t/${g.id}'"><span>${g.round ? `Tour ${g.round} · ` : ''}${g.table ? `Table ${g.table}` : 'Partie'}<br>
+    <small class="muted">${esc(g.a.join(' & '))} contre ${esc(g.b.join(' & '))}</small></span>
+    <span class="tag ${g.mine ? 'me' : ''}">${g.mine ? 'Jouer' : 'Regarder'}</span></button>`;
+  if (d.me) html += `<div class="panel"><h2>Mes tables</h2><div class="list">${mine.map(gameBtn).join('') || '<p class="muted" style="margin:0">Aucune table en cours pour vous : attendez que l\'organisateur forme les tables, puis rouvrez cette page.</p>'}</div></div>`;
+  if (others.length) html += `<div class="panel"><h2>Autres tables</h2><div class="list">${others.map(gameBtn).join('')}</div></div>`;
+  html += `<p style="text-align:center"><button class="link" onclick="loadEvent('${d.event.id}')">Actualiser</button></p>
+    <details class="panel"><summary>Organisateur : téléphones associés</summary>
+      ${claims ? `<div class="list" style="margin-top:8px">${claims.map(c => `<div class="row" style="margin:0 0 6px"><span class="grow">${esc(c.name)}
+        <small class="muted">· ${new Date(c.at).toLocaleString('fr-FR', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' })}</small></span>
+        <button class="ghost" onclick="unclaim('${c.player}')">Dissocier</button></div>`).join('') || '<p class="muted">Aucun téléphone associé.</p>'}</div>`
+      : `<div class="row" style="margin-top:8px">${d.protected ? `<input id="pin" type="password" inputmode="numeric" placeholder="Code organisateur" class="grow" style="width:auto">` : ''}
+        <button class="ghost" onclick="loadClaims()">Afficher</button></div>`}
+    </details>`;
+  app.innerHTML = html;
+}
+async function claim(player) {
+  const p = eventData.players.find(x => x.id === player);
+  if (!confirm(`Vous êtes ${p.name} ?\n\nCe choix est définitif sur ce téléphone.`)) return;
+  try {
+    await api('POST', `api/events/${eventData.event.id}/claim`, { player });
+    const back = sessionStorage.getItem('jeu-retour');
+    sessionStorage.removeItem('jeu-retour');
+    if (back) location.hash = back; else loadEvent(eventData.event.id);
+  } catch (e) { toast(e.message, true); loadEvent(eventData.event.id); }
+}
+async function loadClaims() {
+  adminPin = document.getElementById('pin')?.value ?? adminPin;
+  try { claims = await api('GET', `api/events/${eventData.event.id}/claims`, undefined, { 'X-Admin-Pin':adminPin }); renderEvent(); }
+  catch (e) { toast(e.message, true); }
+}
+async function unclaim(player) {
+  const c = claims.find(x => x.player === player);
+  if (!confirm(`Dissocier ${c.name} de son téléphone ? Il pourra se choisir à nouveau.`)) return;
+  try {
+    await api('DELETE', `api/events/${eventData.event.id}/claims/${player}`, undefined, { 'X-Admin-Pin':adminPin });
+    await loadClaims();
+    await loadEvent(eventData.event.id);
+  } catch (e) { toast(e.message, true); }
+}
+
+// --- Table ---
+function openTable(id) {
+  document.getElementById('app').innerHTML = '<p class="muted">Connexion à la table…</p>';
+  source = new EventSource(`api/tables/${id}/stream`);
+  source.onmessage = e => {
+    const v = JSON.parse(e.data);
+    if (view && (v.phase !== view.phase || v.dealNo !== view.dealNo || v.turn !== view.turn)) selected = null;
+    if (view && v.dealNo !== view.dealNo) bidDraft = { value:null, trump:null };
+    view = v;
+    renderTable();
+  };
+  source.onerror = async () => {
+    if (view) return;   // reconnexion automatique
+    source.close();
+    // Table impossible à ouvrir : on affiche la raison donnée par le serveur
+    try {
+      const r = await fetch(`api/tables/${id}/stream`);
+      if (r.ok) { r.body?.cancel(); return openTable(id); }
+      const d = await r.json().catch(() => ({}));
+      document.getElementById('app').innerHTML = `<div class="panel">${esc(d.error || 'Table indisponible.')}</div>`;
+    } catch { document.getElementById('app').innerHTML = '<div class="panel">Serveur injoignable : vérifiez votre connexion.</div>'; }
+  };
+}
+const rel = seat => (seat - (view.me ?? 0) + 4) % 4;   // 0 en bas (moi), 1 à gauche, 2 en face, 3 à droite
+const teamOf = seat => (seat % 2 === 0 ? 'a' : 'b');
+const sideName = t => {
+  if (view.me !== null) return teamOf(view.me) === t ? 'Nous' : 'Eux';
+  return view.seats.filter((_, i) => teamOf(i) === t).map(s => s.name).join(' & ');
+};
+function lastBid(seat) {
+  if (view.phase !== 'bidding') return '';
+  const b = [...view.bids].reverse().find(x => x.seat === seat);
+  if (!b) return '';
+  return b.type === 'bid' ? `${b.value === 250 ? 'Capot' : b.value} ${TRUMP_SHORT[b.trump]}` : { pass:'Passe', coinche:'Coinche !', surcoinche:'Surcoinche !' }[b.type];
+}
+function renderTable() {
+  const v = view, app = document.getElementById('app');
+  if (v.me === null && !v.player) sessionStorage.setItem('jeu-retour', `t/${v.gameId}`);
+  const top = `<div class="top"><button class="link" onclick="location.hash='e/${v.eventId}'">← ${esc(v.event?.name ?? 'Événement')}</button>
+    <div class="scores">${['a', 'b'].map(t => `<div class="score ${v.me !== null && teamOf(v.me) === t ? 'mine' : ''}">
+      <small>${esc(sideName(t))}</small><b>${v.final ? v.final[t] : v.score?.[t] ?? 0}</b></div>`).join('')}</div></div>`;
+  const sub = `<p class="muted" style="margin:-4px 0 8px;font-size:13px">${esc(v.label)}${v.score ? ` · ${v.score.n} donne${v.score.n > 1 ? 's' : ''} enregistrée${v.score.n > 1 ? 's' : ''}` : ''}
+    ${v.event ? ` · ${v.event.endType === 'rounds' ? `partie en ${v.event.endValue} donnes` : `partie en ${v.event.endValue} points`}` : ''}</p>`;
+  if (v.me === null && !v.player) {
+    app.innerHTML = top + sub + `<div class="panel">Ce téléphone n'est associé à aucun joueur de cet événement.
+      <p><button class="btn" onclick="location.hash='e/${v.eventId}'">Choisir mon nom</button></p>
+      <p class="muted" style="margin:0">Vous pouvez aussi regarder la table ci-dessous.</p></div>` + tableHtml();
+    return;
+  }
+  let html = top + sub;
+  if (v.me === null) html += `<div class="panel" style="padding:8px 12px">Vous êtes <b>${esc(v.playerName)}</b> : vous regardez cette table.</div>`;
+  if (v.status === 'finished') {
+    const f = v.final ?? v.score;
+    const win = f.a === f.b ? 'Égalité' : `Victoire : ${esc(sideName(f.a > f.b ? 'a' : 'b'))}`;
+    html += `<div class="panel" style="text-align:center"><h2>Partie terminée</h2><p class="big"><b>${win}</b></p>
+      <p class="muted" style="margin:0">${f.a} – ${f.b}. Le classement est à jour dans l'application de score.</p></div>` + historyHtml();
+    app.innerHTML = html;
+    return;
+  }
+  if (v.status === 'waiting') {
+    const missing = v.seats.filter(s => !s.joined).map(s => s.name);
+    html += `<div class="panel"><h2>En attente des joueurs</h2><p style="margin:0">La première donne commence dès que les 4 joueurs ont ouvert la table.
+      Manque : <b>${esc(missing.join(', '))}</b>.</p>
+      <p style="margin:8px 0 0"><button class="ghost" onclick="share()">Partager le lien de la table</button></p></div>`;
+  }
+  html += contractHtml() + tableHtml() + actionsHtml() + handHtml() + historyHtml();
+  app.innerHTML = html;
+}
+function contractHtml() {
+  const v = view;
+  if (!v.contract) return v.phase === 'bidding' ? '<p class="contract">Enchères</p>' : '<p class="contract">&nbsp;</p>';
+  const by = v.seats[v.contract.seat].name;
+  return `<p class="contract">${esc(by)} : <b>${contractText(v.contract)}</b>${v.coinche > 1 ? ` <b>${v.coinche === 2 ? 'coinché' : 'surcoinché'}</b>` : ''}
+    ${v.phase === 'playing' || v.phase === 'done' ? ` · plis ${esc(sideName('a'))} ${v.tricks.a} – ${v.tricks.b} ${esc(sideName('b'))}` : ''}</p>`;
+}
+function tableHtml() {
+  const v = view;
+  const seats = v.seats.map((s, i) => {
+    const turn = v.status === 'playing' && v.turn === i;
+    const bubble = lastBid(i);
+    return `<div class="seat s${rel(i)} ${turn ? 'turn' : ''}"><span class="who"><span class="dot ${s.online ? 'on' : ''}" title="${s.online ? 'connecté' : 'déconnecté'}"></span>
+      ${esc(s.name)}${v.dealer === i ? ' <span class="dealer" title="Donneur">D</span>' : ''}</span>
+      ${bubble ? `<span class="bubble">${esc(bubble)}</span>` : ''}
+      ${v.counts && rel(i) !== 0 && v.phase === 'playing' ? `<span class="muted" style="display:block;font-size:12px">${v.counts[i]} cartes</span>` : ''}</div>`;
+  }).join('');
+  let center = '';
+  if (v.trick?.length) center = `<div class="center">${v.trick.map(p => cardHtml(p.card, 'c' + rel(p.seat))).join('')}</div>`;
+  else if (v.lastTrick && v.phase !== 'bidding') center = `<div class="center old">${v.lastTrick.plays.map(p => cardHtml(p.card, 'c' + rel(p.seat))).join('')}
+    <span class="note">Pli pour ${esc(v.seats[v.lastTrick.winner].name)}</span></div>`;
+  return `<div class="table">${seats}${center}</div>`;
+}
+function actionsHtml() {
+  const v = view;
+  if (v.status === 'result' && v.result) {
+    const r = v.result, taker = v.seats[v.contract.seat].name;
+    const ready = v.ready.includes(v.me);
+    return `<div class="panel result ${r.made ? 'ok' : 'ko'}"><p style="margin:0 0 4px"><b class="big">${r.made ? 'Contrat fait' : 'Chuté'}</b>
+      · ${esc(taker)} : ${contractText(v.contract)}${r.coinche > 1 ? (r.coinche === 2 ? ' coinché' : ' surcoinché') : ''}</p>
+      <p style="margin:0 0 6px">Points de cartes : ${esc(sideName('a'))} ${r.pts.a} – ${r.pts.b} ${esc(sideName('b'))}${r.belote ? ` · belote +${r.belote} pour le contrat` : ''}</p>
+      ${r.saved ? `<p style="margin:0 0 8px">Marqué : ${esc(sideName('a'))} <b>+${r.pa}</b> · ${esc(sideName('b'))} <b>+${r.pb}</b></p>`
+        : `<p style="margin:0 0 8px;color:#ffb4a8">Pas encore enregistré : ${esc(r.error ?? '')}. Nouvel essai à la donne suivante.</p>`}
+      ${v.me !== null ? `<button class="btn" ${ready ? 'disabled' : ''} onclick="act({type:'ready'})">${ready ? 'Prêt' : 'Donne suivante'}</button>` : ''}
+      <span class="muted" style="margin-left:8px">${v.ready.length}/4 prêts · sinon dans ${Math.round(v.nextDealMs / 1000)} s</span>
+      <details style="margin-top:8px"><summary>Mains de départ</summary>${(v.start ?? []).map((h, i) => `<div style="margin:6px 0 0">${esc(v.seats[i].name)}<div class="mini">${h.map(c => cardHtml(c)).join('')}</div></div>`).join('')}</details></div>`;
+  }
+  if (v.status !== 'playing') return '';
+  if (v.phase === 'bidding' && v.options) {
+    const o = v.options;
+    if (o.surcoinche) return `<div class="panel"><h2>Vous êtes coinchés</h2><div class="row">
+      <button class="btn" onclick="act({type:'surcoinche'})">Surcoincher</button><button class="ghost" onclick="act({type:'pass'})">Passer</button></div></div>`;
+    if (bidDraft.value !== null && !o.bid.includes(bidDraft.value)) bidDraft.value = null;
+    return `<div class="panel"><h2>À vous de parler</h2>
+      ${o.bid.length ? `<div class="chips">${o.bid.map(x => `<button class="${bidDraft.value === x ? 'on' : ''}" onclick="bidDraft.value=${x};renderTable()">${x === 250 ? 'Capot' : x}</button>`).join('')}</div>
+      <div class="chips">${['S', 'H', 'D', 'C', 'TA', 'SA'].map(t => `<button class="suit-${t} ${bidDraft.trump === t ? 'on' : ''}" onclick="bidDraft.trump='${t}';renderTable()">${TRUMP[t]}</button>`).join('')}</div>` : ''}
+      <div class="row">${o.bid.length ? `<button class="btn" ${bidDraft.value && bidDraft.trump ? '' : 'disabled'} onclick="act({type:'bid',value:bidDraft.value,trump:bidDraft.trump})">
+        Annoncer${bidDraft.value && bidDraft.trump ? ` ${bidDraft.value === 250 ? 'capot' : bidDraft.value} ${TRUMP_SHORT[bidDraft.trump]}` : ''}</button>` : ''}
+        <button class="ghost" onclick="act({type:'pass'})">Passer</button>
+        ${o.coinche ? `<button class="ghost" style="background:#b03a2e" onclick="act({type:'coinche'})">Coincher</button>` : ''}</div></div>`;
+  }
+  const whose = v.turn !== null && v.turn !== undefined ? v.seats[v.turn] : null;
+  if (!whose) return '';
+  const mine = v.turn === v.me;
+  const off = !whose.online && !mine ? ' (déconnecté : la table attend son retour)' : '';
+  return `<p style="text-align:center;margin:0 0 4px">${mine ? (v.phase === 'bidding' ? '<b>À vous de parler</b>' : '<b>À vous de jouer</b> : touchez une carte, puis touchez-la à nouveau pour la poser')
+    : `${v.phase === 'bidding' ? 'Parole à' : 'Au tour de'} ${esc(whose.name)}${off}`}</p>`;
+}
+function handHtml() {
+  const v = view;
+  if (!v.hand) return '';
+  const mineTurn = v.phase === 'playing' && v.turn === v.me;
+  return `<div class="hand ${mineTurn ? 'mine-turn' : ''}">${v.hand.map(c => {
+    const ok = !mineTurn || v.playable.includes(c);
+    return cardHtml(c, `${ok ? '' : 'no'} ${selected === c ? 'sel' : ''}`, `role="button" tabindex="0" onclick="tapCard('${c}')"`);
+  }).join('')}</div>`;
+}
+function historyHtml() {
+  const v = view;
+  const log = v.log?.length ? `<ul class="log">${v.log.slice().reverse().map(l => `<li>${esc(l.text)}</li>`).join('')}</ul>` : '';
+  const hist = v.history?.length ? `<table class="hist"><tr><th>#</th><th>Contrat</th><th>${esc(sideName('a'))}</th><th>${esc(sideName('b'))}</th></tr>
+    ${v.history.map(h => `<tr><td>${h.dealNo}</td><td>${h.contract === 250 ? 'Capot' : h.contract} ${TRUMP_SHORT[h.trump]}${h.coinche > 1 ? ' ×' + h.coinche : ''} ${h.made ? '✓' : '✗'}</td>
+      <td>${h.pa}</td><td>${h.pb}</td></tr>`).join('')}</table>` : '';
+  if (!log && !hist) return '';
+  return `<details class="panel"><summary>Journal et donnes</summary>${hist}${log}</details>`;
+}
+function tapCard(c) {
+  const v = view;
+  if (!(v.phase === 'playing' && v.turn === v.me)) return;
+  if (!v.playable.includes(c)) return toast('Cette carte n\'est pas autorisée.', true);
+  if (selected !== c) { selected = c; return renderTable(); }
+  selected = null;
+  act({ type:'play', card:c });
+}
+async function act(body) {
+  if (busy) return;
+  busy = true;
+  try { await api('POST', `api/tables/${view.gameId}/action`, body); }
+  catch (e) { toast(e.message, true); }
+  finally { busy = false; }
+}
+function share() {
+  const url = location.href;
+  if (navigator.share) return navigator.share({ title:'Table de belote', url }).catch(() => {});
+  navigator.clipboard?.writeText(url).then(() => toast('Lien copié.'), () => prompt('Lien de la table :', url)) ?? prompt('Lien de la table :', url);
+}
+route();
+</script>
+</body>
+</html>
