@@ -3,6 +3,8 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=3000 DB_PATH=/data/belote.db
 COPY package.json server.js planner.js tournament.js ./
 COPY public ./public
+# Jeu en ligne : même image, lancée par le service « jeu » (voir docker-compose.yml)
+COPY jeu ./jeu
 RUN mkdir /data && chown node:node /data
 USER node
 VOLUME /data

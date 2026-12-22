@@ -800,7 +800,7 @@ function viewGame() {
     au tour ${round} : ${esc(resting.join(', '))}</p>` : '';
   const note = finishedNote ? `<div class="card champion" style="font-size:16px">${finishedNote}
     <button class="link" style="padding:0 0 0 6px" onclick="finishedNote='';render()">OK</button></div>` : '';
-  const header = note + rulesNote(ev) + (pending.length ? `<h2 class="section">Parties en cours (${pending.length})</h2>` : '') + restNote + matchCards(pending, ev);
+  const header = note + rulesNote(ev) + onlineCard(ev) + (pending.length ? `<h2 class="section">Parties en cours (${pending.length})</h2>` : '') + restNote + matchCards(pending, ev);
   if (isTeamEvent(ev)) {
     if (!ev.groups && eventTeams(ev).length < 2) return header + emptyState(`Il faut au moins 2 équipes pour jouer.
       Les équipes se forment en préparant l'événement (← puis « Préparer »).`);
@@ -852,6 +852,7 @@ function matchCards(pending, ev) {
       ${g.stage ? '' : `<button class="ghost" onclick="cancelGame('${g.id}')">Annuler</button>`}</h2>
       ${g.left?.length ? `<p class="muted" style="margin:0 0 6px">${leftNote(g)}</p>` : ''}
       ${totalScoreForm(g)}
+      ${onlineLink(g)}
       ${isTeamEvent(ev) || g.stage ? '' : `<p style="margin:8px 0 0;text-align:center"><button class="link" onclick="openSheet('${g.id}')">Un joueur part…</button></p>`}</div>`).join('');
 }
 
@@ -879,12 +880,35 @@ function dealCard(g, ev) {
     <div class="totals-live"><div>${side(g, 'a')}<b>${sa}</b></div><span class="muted">${deals.length} donne${deals.length > 1 ? 's' : ''}<br>${goal}</span><div>${side(g, 'b')}<b>${sb}</b></div></div>
     ${g.left?.length ? `<p class="muted" style="margin:0 0 6px">${leftNote(g)}</p>` : ''}
     <button class="btn" style="width:100%" onclick="openSheet('${g.id}')">Feuille de points</button>
+    ${onlineLink(g)}
     ${totalOpen.has(g.id)
       ? `<div style="margin-top:12px">${totalScoreForm(g)}
         <button class="link fit" onclick="totalOpen.delete('${g.id}');render()">Fermer</button></div>`
       : `<p style="margin:8px 0 0;text-align:center"><button class="link" onclick="totalOpen.add('${g.id}');render()">ou saisir directement le score final</button></p>`}</div>`;
 }
 let totalOpen = new Set();   // parties « donne par donne » dont on saisit plutôt le score final
+
+// --- Jeu en ligne (deuxième service, adresse JEU_URL) : chacun joue sur son téléphone, les donnes s'enregistrent ici ---
+const jeuLink = hash => state.jeuUrl ? state.jeuUrl.replace(/\/$/, '') + '/#' + hash : null;
+const canPlayOnline = g => !!state.jeuUrl && !isFive(g) && [...g.a, ...g.b].every(Boolean);
+const openOnline = hash => window.open(jeuLink(hash), '_blank', 'noopener');
+const onlineLink = g => (canPlayOnline(g) ? `<p style="margin:8px 0 0;text-align:center"><button class="link" onclick="openOnline('t/${g.id}')">🌐 Jouer cette table en ligne</button></p>` : '');
+let onlineQr = false;
+function onlineCard(ev) {
+  if (!state.jeuUrl || isClosed(ev)) return '';
+  const url = jeuLink('e/' + ev.id);
+  return `<div class="card"><details ${onlineQr ? 'open' : ''}><summary onclick="onlineQr=!this.parentElement.open">🌐 Jouer en ligne</summary>
+    <p class="muted">Chaque joueur ouvre ce lien sur son téléphone et choisit son nom (une seule fois, définitivement) ;
+    il retrouve ensuite sa table et joue à distance. Chaque donne s'enregistre ici automatiquement.</p>
+    <div style="text-align:center">${qrSvg(url)}</div>
+    <p style="margin:6px 0 0;text-align:center"><button class="link" onclick="openOnline('e/${ev.id}')">Ouvrir</button> ·
+      <button class="link" onclick="shareOnline('${ev.id}')">Partager le lien</button></p></details></div>`;
+}
+function shareOnline(id) {
+  const url = jeuLink('e/' + id);
+  if (navigator.share) return navigator.share({ title:'Belote en ligne', url }).catch(() => {});
+  navigator.clipboard?.writeText(url).then(() => toast('Lien du jeu en ligne copié.'), () => prompt('Lien du jeu en ligne :', url)) ?? prompt('Lien du jeu en ligne :', url);
+}
 
 // Formulaire de la donne suivante (feuille de points)
 function dealForm(g, ev) {

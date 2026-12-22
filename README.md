@@ -145,3 +145,40 @@ des joueurs, n'est plus coché par défaut pour planifier, et les tours suivants
 les événements, et chaque joueur voit ses parties, victoires et points additionnés (rang : victoires, puis
 points ; moyenne de points par partie). L'adresse garde la sélection : « Partager le lien de ce cumul » (partage du téléphone ou copie) et
 « QR code » la transmettent ; ouverte ailleurs, elle affiche directement le classement. La page s'imprime en PDF.
+
+## Jeu en ligne (service `jeu`)
+
+Belote coinchée à distance : chaque joueur joue sur son téléphone, le serveur distribue et arbitre, et chaque
+donne s'enregistre automatiquement sur la feuille de points de l'application de score (classement, écran salle,
+cumul et statistiques suivent). Deuxième service du même dépôt (`jeu/`), même image Docker.
+
+- **Mise en route** : renseigner `JEU_DOMAIN` dans `.env` (DNS vers le même serveur), puis `docker compose up -d --build`.
+  L'application de score affiche alors « 🌐 Jouer en ligne » dans l'onglet Parties (lien et QR code de l'événement)
+  et sur chaque table de 4.
+- **Qui êtes-vous ?** Chaque joueur ouvre le lien de l'événement et touche son nom : c'est **définitif sur ce
+  téléphone** (cookie de l'appareil). Un joueur déjà pris ne peut pas être choisi par un autre téléphone. Seul
+  l'organisateur (code `ADMIN_PIN`, le même) peut **dissocier** un téléphone, en bas de la page de l'événement.
+  À savoir : navigation privée, données du navigateur effacées ou changement de téléphone font perdre
+  l'association ; sur iPhone, installer l'application *avant* de s'identifier.
+- **La table** : la première donne commence quand les 4 joueurs ont ouvert la table ; chacun ne reçoit que ses
+  cartes. Un joueur déconnecté met la table en attente de son retour. Après chaque donne : « Donne suivante »
+  quand les 4 sont prêts, ou automatiquement après 20 s. La partie s'arrête selon les réglages de l'événement.
+  Tables de 4 seulement (pas de table de 5 en ligne).
+
+**Règles du jeu en ligne**
+- Enchères de 80 à 160 (par 10) et capot ; atout pique, cœur, carreau, trèfle, **tout atout** ou **sans atout** ;
+  coinche par un adversaire du dernier enchérisseur (fin des enchères), puis surcoinche possible par l'équipe
+  du preneur. Si tout le monde passe, le donneur suivant redistribue.
+- Jeu de la carte : fournir ; à l'atout, monter si possible ; sans la couleur demandée, couper si le partenaire
+  n'est pas maître, surcouper si possible, sinon pisser ; partenaire maître : libre. Tout atout : fournir et
+  monter dans toutes les couleurs. Sans atout : fournir.
+- Valeurs (152 points + 10 de der = 162 dans les trois cas) : atout V 20, 9 14, A 11, 10 10, R 4, D 3 ; couleur
+  A 11, 10 10, R 4, D 3, V 2 ; tout atout V 14, 9 9, A 6, 10 5, R 3, D 1 ; sans atout A 19, 10 10, R 4, D 3, V 2.
+- **Belote-rebelote** (roi et dame d'atout dans la même main, annoncés automatiquement en jouant) : seule annonce ;
+  elle ne sert qu'à **atteindre le contrat** du preneur : 0 pour un contrat de 80, 10 à 90, 20 au-delà. En tout
+  atout, chaque paire roi-dame compte ; pas de belote en sans atout.
+- La donne est envoyée à la feuille de points avec le contrat fait ou chuté établi par ces règles ; les points
+  marqués suivent les réglages de l'événement (enchère seule ou points faits, arrondi).
+
+Lancer en local : `node server.js` (score, port 3000) et `SCORE_URL=http://127.0.0.1:3000 PORT=3001 node jeu/server.js`,
+avec `JEU_URL=http://127.0.0.1:3001` pour l'application de score.

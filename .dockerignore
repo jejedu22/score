@@ -2,3 +2,5 @@ data/
 .git
 node_modules
 .env
+test/
+jeu/test/
