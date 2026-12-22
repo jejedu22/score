@@ -492,9 +492,11 @@ function actionsHtml() {
     if (o.surcoinche) return `<div class="panel"><h2>Vous êtes coinchés</h2><div class="row">
       <button class="btn" onclick="act({type:'surcoinche'})">Surcoincher</button><button class="ghost" onclick="act({type:'pass'})">Passer</button></div></div>`;
     if (bidDraft.value !== null && !o.bid.includes(bidDraft.value)) bidDraft.value = null;
+    if (bidDraft.trump !== null && o.trumps && !o.trumps.includes(bidDraft.trump)) bidDraft.trump = null;
     return `<div class="panel"><h2>À vous de parler</h2>
       ${o.bid.length ? `<div class="chips">${o.bid.map(x => `<button class="${bidDraft.value === x ? 'on' : ''}" onclick="bidDraft.value=${x};renderTable()">${x === 250 ? 'Capot' : x}</button>`).join('')}</div>
-      <div class="chips">${['S', 'H', 'D', 'C', 'TA', 'SA'].map(t => `<button class="suit-${t} ${bidDraft.trump === t ? 'on' : ''}" onclick="bidDraft.trump='${t}';renderTable()">${TRUMP[t]}</button>`).join('')}</div>` : ''}
+      ${v.contract?.seat === v.me ? '<p class="muted" style="margin:0 0 6px;font-size:13px">Personne n\'a parlé : vous pouvez monter dans une autre couleur, ou passer pour jouer votre contrat.</p>' : ''}
+      <div class="chips">${(o.trumps ?? ['S', 'H', 'D', 'C', 'TA', 'SA']).map(t => `<button class="suit-${t} ${bidDraft.trump === t ? 'on' : ''}" onclick="bidDraft.trump='${t}';renderTable()">${TRUMP[t]}</button>`).join('')}</div>` : ''}
       <div class="row">${o.bid.length ? `<button class="btn" ${bidDraft.value && bidDraft.trump ? '' : 'disabled'} onclick="act({type:'bid',value:bidDraft.value,trump:bidDraft.trump})">
         Annoncer${bidDraft.value && bidDraft.trump ? ` ${bidDraft.value === 250 ? 'capot' : bidDraft.value} ${TRUMP_SHORT[bidDraft.trump]}` : ''}</button>` : ''}
         <button class="ghost" onclick="act({type:'pass'})">Passer</button>

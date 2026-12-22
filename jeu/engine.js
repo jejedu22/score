@@ -81,8 +81,11 @@ function biddingOptions(d, seat) {
   if (d.phase !== 'bidding' || d.turn !== seat) return null;
   if (d.surcoinche) return { bid: [], coinche: false, surcoinche: true, pass: true };
   const min = d.contract ? d.contract.value : 0;
+  // Parole revenue au dernier enchérisseur (les trois autres ont passé) : il peut monter, mais dans une autre couleur
+  const own = d.contract?.seat === seat;
   return {
     bid: d.contract?.value === CAPOT ? [] : CONTRACTS.filter(v => v > min),
+    trumps: own ? TRUMPS.filter(t => t !== d.contract.trump) : [...TRUMPS],
     coinche: !!d.contract && teamOf(d.contract.seat) !== teamOf(seat) && d.coinche === 1,
     surcoinche: false, pass: true,
   };
@@ -97,6 +100,7 @@ function bid(d, seat, action) {
     const value = Number(action.value);
     if (!o.bid.includes(value)) throw new Error('Enchère trop basse ou invalide.');
     if (!TRUMPS.includes(action.trump)) throw new Error('Choisissez l\'atout.');
+    if (!o.trumps.includes(action.trump)) throw new Error('Pour monter sur votre propre enchère, changez de couleur.');
     s.contract = { seat, value, trump: action.trump };
     s.passes = 0;
     s.bids.push({ seat, type, value, trump: action.trump });
@@ -123,7 +127,8 @@ function bid(d, seat, action) {
       return s;
     }
     s.passes++;
-    if (s.contract && s.passes === 3) return startPlay(s);
+    // Après une enchère : les trois autres passent, puis le preneur passe à son tour (ou monte dans une autre couleur)
+    if (s.contract && s.passes === 4) return startPlay(s);
     if (!s.contract && s.passes === 4) { s.phase = 'redeal'; s.turn = null; return s; }
     s.turn = next(seat);
   } else throw new Error('Annonce inconnue.');

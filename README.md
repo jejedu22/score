@@ -189,7 +189,9 @@ cumul et statistiques suivent). Deuxième service du même dépôt (`jeu/`), mê
 **Règles du jeu en ligne**
 - Enchères de 80 à 160 (par 10) et capot ; atout pique, cœur, carreau, trèfle, **tout atout** ou **sans atout** ;
   coinche par un adversaire du dernier enchérisseur (fin des enchères), puis surcoinche possible par l'équipe
-  du preneur. Si tout le monde passe, le donneur suivant redistribue.
+  du preneur. Quand les trois autres ont passé, la parole revient au dernier enchérisseur : il passe (le contrat
+  est joué) ou monte sur sa propre enchère dans une **autre couleur** (ex. 80 cœur, puis 90 sans atout).
+  Si tout le monde passe, le donneur suivant redistribue.
 - Jeu de la carte : fournir ; à l'atout, monter si possible ; sans la couleur demandée, couper si le partenaire
   n'est pas maître, surcouper si possible, sinon pisser ; partenaire maître : libre. Tout atout : fournir et
   monter dans toutes les couleurs. Sans atout : fournir.

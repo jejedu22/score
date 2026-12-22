@@ -70,6 +70,13 @@ function chooseBid(d, seat, level, rng = Math.random) {
     if (level === 'expert' && d.contract.seat === seat && m && m.trump === d.contract.trump && m.value >= d.contract.value + 20) return { type: 'surcoinche' };
     return { type: 'pass' };
   }
+  // Parole revenue sur sa propre enchère : monter seulement dans une autre couleur nettement meilleure
+  if (d.contract?.seat === seat) {
+    const m = bestBid(d.hands[seat]);
+    if (level !== 'debutant' && m && m.trump !== d.contract.trump && o.trumps.includes(m.trump) && o.bid.includes(m.value)
+      && m.value >= d.contract.value + 20) return { type: 'bid', value: m.value, trump: m.trump };
+    return { type: 'pass' };
+  }
   let mine = bestBid(d.hands[seat]);
   // Débutant : n'ose pas toujours, et annonce plus bas que ce que vaut sa main
   if (level === 'debutant' && mine) mine = rng() < 0.3 || mine.value < 90 ? null : { ...mine, value: mine.value - 10 };
