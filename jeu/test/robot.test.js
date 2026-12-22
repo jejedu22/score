@@ -49,3 +49,25 @@ test('robot : partenaire maître en dernier → il charge ; sinon il prend le mo
   // Adversaire maître avec l'as : 3 ne peut pas prendre à cœur → petite carte
   assert.equal(R.chooseCard(e, 3), '7H');
 });
+
+test('niveaux : débutant et expert jouent des coups permis ; l\'expert respecte ce qu\'il a vu', () => {
+  for (const level of ['debutant', 'expert']) {
+    for (let seed = 1; seed <= (level === 'expert' ? 6 : 100); seed++) {
+      const rng = seeded(seed + 1000);
+      let d = E.newDeal(seed % 4, seeded(seed));
+      while (d.phase === 'bidding') d = E.bid(d, d.turn, R.chooseBid(d, d.turn, level, rng));
+      if (d.phase === 'redeal') continue;
+      while (d.phase === 'playing') {
+        const c = R.chooseCard(d, d.turn, level, rng);
+        assert.ok(E.playableCards(d, d.turn).includes(c), `${level} : carte interdite ${c}`);
+        d = E.play(d, d.turn, c);
+      }
+    }
+  }
+  // Coupes observées : la place 1 n'a pas fourni cœur et n'a pas coupé alors que 0 était maître
+  const d = { contract: { seat: 0, value: 80, trump: 'S' }, tricks: [{ plays: [{ seat: 0, card: 'AH' }, { seat: 1, card: '7D' }, { seat: 2, card: '7H' }, { seat: 3, card: '8H' }], winner: 0 }], trick: [] };
+  const v = R.voids(d);
+  assert.ok(v[1].has('H') && v[1].has('S'));
+  assert.equal(v[3].size, 0);
+  assert.deepEqual(R.LEVELS, ['debutant', 'confirme', 'expert']);
+});

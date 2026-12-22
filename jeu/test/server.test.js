@@ -198,8 +198,12 @@ test('robots : une joueuse et 3 robots jouent toute la partie ; reprise de la ma
   assert.equal((await emma.call('POST', `/api/tables/${gameId}/action`, { type: 'robot', seat: 2, on: true })).status, 401);
   bruno.close();
   await alice.until(x => !x.seats[1].online);
-  for (const seat of [1, 2]) assert.equal((await act({ type: 'robot', seat, on: true })).status, 200);
+  assert.equal((await act({ type: 'robot', seat: 1, on: true, level: 'champion' })).status, 400);
+  assert.equal((await act({ type: 'robot', seat: 1, on: true, level: 'debutant' })).status, 200);
+  assert.equal((await act({ type: 'robot', seat: 2, on: true, level: 'expert' })).status, 200);
+  assert.deepEqual((await alice.until(x => x.seats[2].robot)).seats.map(s => s.level), [null, 'debutant', 'expert', null]);
   assert.equal((await alice.until(x => x.seats[2].robot)).status, 'waiting');   // David manque encore
+  assert.ok((await alice.until(x => x.log.some(l => l.text === 'Un robot expert joue pour Chloé.'))));
   // L'organisatrice (code) peut aussi confier une place
   assert.equal((await emma.call('POST', `/api/tables/${gameId}/action`, { type: 'robot', seat: 3, on: true }, { 'X-Admin-Pin': '1234' })).status, 200);
   let v = await alice.until(x => x.status === 'playing');
