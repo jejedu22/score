@@ -127,3 +127,20 @@ tour ; la rotation est automatique (sur 5 donnes, chacun passe une fois et joue 
 joueurs et score ; table de 5 : joueurs (chacun reprend la place et les points de celui qu'il remplace, les
 donnes se corrigent sur la feuille) ; en équipes et en tournoi : score seulement (les joueurs viennent des équipes).
 
+
+**Un joueur part en cours de partie** (événement individuel, hors tournoi) : lien « Un joueur part en cours
+de partie… » sur la feuille de points (ou sur la carte du match en saisie du score final). Au choix :
+- **Remplacé** : un remplaçant (joueur existant ou nouveau nom) prend sa place et marque à partir de son
+  arrivée ; la partie continue. Un nouveau venu prend aussi sa place dans les tours déjà planifiés.
+- **Continuer à 4** (table de 5) : les 4 restants jouent en 2 contre 2 sans que personne ne passe.
+- **Arrêter ici** : la partie se termine au score atteint et compte au classement (égalité : pas de vainqueur).
+
+Chaque donne enregistre ses joueurs : celui qui part garde les points de son camp sur les donnes qu'il a
+jouées, sans partie ni victoire ; la partie compte pour ceux qui la finissent. En saisie du score final, on
+indique le score au moment du départ (son remplaçant marque le reste). Il est marqué « départ » dans la liste
+des joueurs, n'est plus coché par défaut pour planifier, et les tours suivants pas encore commencés peuvent
+être replanifiés sans lui. Les donnes jouées avant un départ ne s'annulent plus.
+
+**Cumul de plusieurs événements** (accueil → « Cumul de plusieurs événements », `#cumul/<id>,<id>…`) : on coche
+les événements, et chaque joueur voit ses parties, victoires et points additionnés (rang : victoires, puis
+points ; moyenne de points par partie). L'adresse garde la sélection et la page s'imprime en PDF.

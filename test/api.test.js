@@ -560,6 +560,78 @@ test('table de 5 : création, donnes, totaux ramenés, victoires, corrections', 
   assert.ok(!(e in data.games[0].scores));
 });
 
+test('un joueur part : remplaçant, table de 5 qui passe à 4, arrêt, replanification', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Soirée');
+  await api.call('PATCH', `/api/events/${ev}`, { settings: { entry: 'deals', endType: 'rounds', endValue: 4, count: 'contract' } });
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const [a, b, c, d, e, f, g, h, i] = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map(n => data.players.find(p => p.name === n).id);
+  const deal = (gid, idx, taker = 'a') => api.call('POST', `/api/games/${gid}/deals`, { idx, taker, contract: 100, made: true });
+  const leave = (gid, body) => api.call('POST', `/api/games/${gid}/leave`, body);
+  const game = (st, gid) => st.games.find(x => x.id === gid);
+
+  // 1. Table de 4 : A part après 2 donnes, Zoé le remplace ; A garde 200, Zoé et B marquent la suite
+  ({ data } = await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d] }));
+  const g1 = data.games[0].id;
+  await deal(g1, 0); await deal(g1, 1);
+  assert.equal((await leave(g1, { player: a, mode: 'replace', by: { name: 'Zoé' }, idx: 1 })).status, 409);   // donne manquée
+  assert.equal((await leave(g1, { player: e, mode: 'replace', by: { name: 'Zoé' }, idx: 2 })).status, 400);   // pas à cette table
+  assert.equal((await leave(g1, { player: a, mode: 'replace', by: { id: c }, idx: 2 })).status, 409);         // déjà à la table
+  ({ data } = await leave(g1, { player: a, mode: 'replace', by: { name: 'Zoé' }, idx: 2 }));
+  const zoe = data.players.find(p => p.name === 'Zoé').id;
+  assert.deepEqual(game(data, g1).a, [zoe, b]);
+  assert.deepEqual(game(data, g1).left, [{ id: a, idx: 2, by: zoe }]);
+  assert.equal((await api.call('DELETE', `/api/games/${g1}/deals/last`)).status, 409);   // donne jouée avant le départ
+  assert.equal((await leave(g1, { player: zoe, mode: 'four', idx: 2 })).status, 400);  // pas une table de 5
+  await deal(g1, 2); ({ data } = await deal(g1, 3));
+  let done = game(data, g1);
+  assert.deepEqual([done.sa, done.sb], [400, 0]);
+  assert.deepEqual(done.scores, { [a]: 200, [zoe]: 200, [b]: 400, [c]: 0, [d]: 0 });
+  assert.deepEqual(data.deals.filter(x => x.gameId === g1).map(x => x.a), [[a, b], [a, b], [zoe, b], [zoe, b]]);
+  assert.equal(data.roster.find(r => r.eventId === ev && r.playerId === a).gone, false);   // remplacé par un nouveau : pas « parti »
+  assert.equal((await api.call('PUT', `/api/games/${g1}/score`, { sa: 1, sb: 2, from: [400, 0] })).status, 409);
+
+  // 2. Table de 5 : E part après 3 donnes, les 4 autres continuent sans que personne ne passe
+  ({ data } = await api.call('POST', '/api/games', { eventId: ev, a: [e, f], b: [g, h], x: i }));
+  const g2 = data.games.find(x => x.x === i).id;
+  for (let k = 0; k < 3; k++) ({ data } = await deal(g2, k));
+  ({ data } = await leave(g2, { player: e, mode: 'four', idx: 3 }));
+  let t = game(data, g2);
+  assert.equal(t.x, null); assert.equal(t.five, true);
+  assert.ok(![...t.a, ...t.b].includes(e));
+  assert.deepEqual(data.roster.find(r => r.eventId === ev && r.playerId === e).gone, true);
+  ({ data } = await deal(g2, 3)); assert.equal(game(data, g2).sa, null);
+  ({ data } = await deal(g2, 4)); t = game(data, g2);
+  assert.equal(t.sa, 0);   // 5 donnes jouées : fin
+  // E garde ses points des donnes 0 à 2, les autres ceux de leurs donnes
+  const perDeal = data.deals.filter(x => x.gameId === g2);
+  const expect = {};
+  for (const dl of perDeal) for (const id of dl.a) expect[id] = (expect[id] ?? 0) + 100;
+  for (const id of [f, g, h, i]) expect[id] ??= 0;
+  assert.deepEqual(t.scores, expect);
+  assert.ok(perDeal.slice(3).every(dl => dl.out === null && ![...dl.a, ...dl.b].includes(e)));
+
+  // 3. Arrêt : partie sans donnes, score saisi au départ ; tours suivants replanifiés sans lui
+  await api.call('PATCH', `/api/events/${ev}`, { settings: { entry: 'total' } });
+  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { players: [b, c, d, f, g, h, i, zoe], rounds: 3, fives: false }));
+  const r1 = data.games.filter(x => x.eventId === ev && x.round === 1);
+  const g3 = r1.find(x => [...x.a, ...x.b].includes(b));
+  assert.equal((await leave(g3.id, { player: b, mode: 'stop' })).status, 400);         // score requis
+  ({ data } = await leave(g3.id, { player: b, mode: 'stop', sa: 324, sb: 156, replan: true }));
+  t = game(data, g3.id);
+  assert.deepEqual([t.sa, t.sb], [320, 160]);
+  assert.equal(t.scores[b], t.a.includes(b) ? 320 : 160);
+  const later = data.games.filter(x => x.eventId === ev && x.round > 1);
+  assert.equal(new Set(later.map(x => x.round)).size, 2);
+  assert.ok(later.every(x => ![...x.a, ...x.b, x.x].includes(b)));
+  assert.equal(data.replanned.from, 2);
+  // Un joueur parti qui rejoue redevient présent
+  await api.call('DELETE', `/api/events/${ev}/plan`);
+  ({ data } = await api.call('POST', '/api/games', { eventId: ev, a: [a, e], b: [zoe, c], sa: 10, sb: 20 }));
+  assert.equal(data.roster.find(r => r.eventId === ev && r.playerId === e).gone, false);
+});
+
 test('table de 5 en places fixes : réglage de l\'événement, rotation, tables pas commencées', async () => {
   const api = await start();
   const ev = await api.addEvent('Soirée');
@@ -812,7 +884,7 @@ test('migration : base avec événements mais sans matchs en cours', async () =>
   const { data } = await call('GET', '/api/state');
   assert.deepEqual(data.events.map(e => e.name), ['Noël']);
   assert.deepEqual(data.games, [{ id: '1111111111', eventId: 'eeeeeeeeee', a: ['aaaaaaaaaa', 'bbbbbbbbbb'],
-    b: ['cccccccccc', 'dddddddddd'], x: null, scores: null, seats: null, sa: 100, sb: 60, table: null, round: null, finishedAt: 7,
+    b: ['cccccccccc', 'dddddddddd'], x: null, scores: null, seats: null, five: false, left: [], sa: 100, sb: 60, table: null, round: null, finishedAt: 7,
     teamA: null, teamB: null, stage: null, grp: null, ko: null, slot: null }]);
   // Un match en cours peut être créé après migration
   assert.equal((await call('POST', '/api/games', { eventId: 'eeeeeeeeee', a: ['aaaaaaaaaa', 'bbbbbbbbbb'],

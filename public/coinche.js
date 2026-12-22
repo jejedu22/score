@@ -100,6 +100,17 @@
     for (const id of players) t[id].score = t[id].raw;
     return t;
   }
+  // Points de chaque joueur d'après les joueurs enregistrés à chaque donne : deals = [{ pa, pb, a: [ids], b: [ids] }]
+  // (celui qui passe, ou qui a quitté la table, ne marque rien sur les donnes qu'il n'a pas jouées)
+  function pointsByPlayer(deals) {
+    const t = {};
+    for (const d of deals) for (const [ids, pts] of [[d.a, d.pa], [d.b, d.pb]]) for (const id of ids) {
+      if (!id) continue;
+      const r = (t[id] ??= { pts:0, played:0 });
+      r.pts += pts; r.played++;
+    }
+    return t;
+  }
   // Fin d'une partie à 5 : en donnes, au multiple de 5 ; en points, à la fin d'un tour complet (chacun
   // a passé autant de fois) dès qu'un joueur atteint l'objectif
   function fiveOver(players, deals, end, seatMode = 'rotate') {
@@ -116,7 +127,7 @@
   }
 
   const api = { CAPOT, CONTRACTS, COINCHES, BELOTE, scoreDeal, checkDeal, isOver, split,
-    fiveSeats, fixedOrder, fiveRounds, fiveTotals, fiveOver, fiveWinners };
+    fiveSeats, fixedOrder, fiveRounds, fiveTotals, fiveOver, fiveWinners, pointsByPlayer };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Coinche = api;
 })(typeof window === 'undefined' ? globalThis : window);
