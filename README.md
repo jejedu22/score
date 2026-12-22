@@ -179,8 +179,11 @@ cumul et statistiques suivent). Deuxième service du même dépôt (`jeu/`), mê
     prend au moindre coût ;
   - *Expert* : retient qui ne peut plus fournir ou couper, imagine les mains adverses compatibles avec ce qu'il a
     vu et simule la fin de la donne pour chaque carte avant de choisir ; coinche et surcoinche plus volontiers.
-- **Affichage** : en paysage, le tapis et la main occupent la gauche, les enchères et le reste la droite ; tout
-  tient à l'écran sans défiler. **Styles de cartes** au choix de chaque joueur (mémorisé sur le téléphone) :
+- **Affichage plein écran**, sans défilement : barre (menu ☰, scores, plein écran ⛶), contrat, tapis, action
+  (enchères, résultat) et main ; en paysage, tapis et main à gauche, le reste à droite. Robots, style des cartes,
+  journal, mains de départ et retour à l'événement sont dans le menu ☰. Le bouton ⛶ masque la barre d'adresse
+  (Android, ordinateur) et reste retenu ; sur iPhone, ajouter le jeu à l'écran d'accueil (Partager → « Sur
+  l'écran d'accueil ») : il s'ouvre alors en plein écran, sur la dernière table ouverte. **Styles de cartes** au choix de chaque joueur (mémorisé sur le téléphone) :
   classique, 4 couleurs, grands index, ancien, sombre.
 
 **Règles du jeu en ligne**
