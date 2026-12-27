@@ -76,3 +76,19 @@ test('tables de 5 réparties entre les joueurs, en tenant compte du passé', () 
   const next = planAny(players(9), 1, past).rounds[0].tables.find(t => t.length === 5);
   assert.ok(next.filter(id => ['p0', 'p1', 'p2', 'p3', 'p4'].includes(id)).length <= 1);
 });
+
+test('tables de 6 (option) : pas de repos, équipes jamais reformées', () => {
+  const { plan } = require('../planner');
+  for (const n of [6, 10, 12, 14]) {
+    const ids = Array.from({ length: n }, (_, i) => 'p' + i);
+    const r = plan(ids, 3, undefined, Math.random, { sixes: true });
+    for (const round of r.rounds) {
+      assert.equal(round.rest.length, 0);
+      assert.ok(round.tables.some(t => t.length === 6));
+      assert.equal(new Set(round.tables.flat()).size, n);
+    }
+    assert.equal(r.partnerRepeats, 0);
+  }
+  // Sans l'option : aucune table de 6
+  assert.ok(plan(Array.from({ length: 12 }, (_, i) => 'p' + i), 2).rounds.every(r => r.tables.every(t => t.length === 4)));
+});

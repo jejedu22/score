@@ -904,3 +904,82 @@ test('fichiers statiques', async () => {
   assert.equal((await fetch(base + '/../server.js')).status, 404);
   assert.equal((await fetch(base + '/%2e%2e/server.js')).status, 404);
 });
+
+test('table de 6 : rotation des équipes, fin au multiple de 3, score final et correction', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Six');
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E', 'F', 'G']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const [a, b, c, d, e, f, g7] = ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map(n => data.players.find(p => p.name === n).id);
+  await api.call('PATCH', `/api/events/${ev}`, { settings: { entry: 'deals', endType: 'rounds', endValue: 4, count: 'contract' } });
+  // Création : 6 joueurs différents, pas de score à la création, pas avec un 5e joueur
+  assert.equal((await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], c: [e, a] })).status, 400);
+  assert.equal((await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], c: [e, f], x: g7 })).status, 400);
+  assert.equal((await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], c: [e, f], sa: 10, sb: 20 })).status, 400);
+  ({ data } = await api.call('POST', '/api/games', { eventId: ev, a: [a, b], b: [c, d], c: [e, f] }));
+  const six = data.games[0];
+  assert.equal(six.six, true); assert.deepEqual(six.c, [e, f]);
+  // E (équipe C) est déjà à une table
+  assert.equal((await api.call('POST', '/api/games', { eventId: ev, a: [e, g7], b: [c, d] })).status, 409);
+  // 4 donnes demandées → 3 (multiple de 3 le plus proche) ; A–B, B–C, C–A
+  for (let i = 0; i < 3; i++) ({ data } = await api.call('POST', `/api/games/${six.id}/deals`, { idx: i, taker: 'a', contract: 100, made: true }));
+  const deals = data.deals.filter(x => x.gameId === six.id);
+  assert.deepEqual(deals.map(x => [x.a, x.b, [x.out, x.out2]]), [
+    [[a, b], [c, d], [e, f]], [[c, d], [e, f], [a, b]], [[e, f], [a, b], [c, d]]]);
+  const done = data.games.find(x => x.id === six.id);
+  assert.notEqual(done.sa, null);
+  // Chaque équipe a pris une fois (100) et défendu une fois (0) ; elle sort une fois
+  assert.deepEqual(done.scores, { [a]: 100, [b]: 100, [c]: 100, [d]: 100, [e]: 100, [f]: 100 });
+  assert.equal((await api.call('POST', `/api/games/${six.id}/deals`, { idx: 3, taker: 'a', contract: 80, made: true })).status, 409);
+  // Avec des donnes : pas de correction du score final (on corrige la feuille)
+  assert.equal((await api.call('PUT', `/api/games/${six.id}/score`, { sa: 1, sb: 2, sc: 3, from: [100, 100, 100] })).status, 400);
+
+  // Score final saisi à la main : chaque joueur prend le score de son équipe
+  ({ data } = await api.call('POST', '/api/games', { eventId: ev, a: [a, c], b: [e, g7], c: [b, d] }));
+  const g2 = data.games.find(x => x.six && x.sa === null);
+  assert.equal((await api.call('POST', `/api/games/${g2.id}/leave`, { player: a, mode: 'stop' })).status, 400);
+  assert.equal((await api.call('PATCH', `/api/games/${g2.id}`, { sa: 500, sb: 300 })).status, 400);
+  ({ data } = await api.call('PATCH', `/api/games/${g2.id}`, { sa: 504, sb: 300, sc: 300 }));
+  assert.deepEqual(data.games.find(x => x.id === g2.id).scores, { [a]: 500, [c]: 500, [e]: 300, [g7]: 300, [b]: 300, [d]: 300 });
+  // Correction : ancien score obligatoire
+  assert.equal((await api.call('PUT', `/api/games/${g2.id}/score`, { sa: 400, sb: 300, sc: 300, from: [1, 2, 3] })).status, 409);
+  ({ data } = await api.call('PUT', `/api/games/${g2.id}/score`, { sa: 400, sb: 300, sc: 310, from: [500, 300, 300] }));
+  assert.deepEqual(data.games.find(x => x.id === g2.id).scores[d], 310);
+  // Remplacement d'un joueur dans tout l'événement : les donnes et les totaux suivent
+  ({ data } = await api.call('POST', `/api/events/${ev}/players/${f}/replace`, { name: 'Zoé', scope: 'all' }));
+  const zoe = data.players.find(p => p.name === 'Zoé').id;
+  assert.deepEqual(data.games.find(x => x.id === six.id).c, [e, zoe]);
+  assert.equal(data.deals.find(x => x.gameId === six.id && x.idx === 0).out2, zoe);
+  assert.equal(data.games.find(x => x.id === six.id).scores[zoe], 100);
+});
+
+test('table de 6 en points : fin dès qu\'une équipe atteint l\'objectif', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Six points');
+  let data;
+  for (const n of ['A', 'B', 'C', 'D', 'E', 'F']) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const ids = ['A', 'B', 'C', 'D', 'E', 'F'].map(n => data.players.find(p => p.name === n).id);
+  await api.call('PATCH', `/api/events/${ev}`, { settings: { entry: 'deals', endType: 'points', endValue: 300, count: 'contract' } });
+  ({ data } = await api.call('POST', '/api/games', { eventId: ev, a: ids.slice(0, 2), b: ids.slice(2, 4), c: ids.slice(4) }));
+  const id = data.games[0].id;
+  // A prend 160 (A–B), C prend 160 (B–C : camp b = C), A prend 160 (C–A : camp b = A) → A atteint 320
+  for (const [i, taker] of [[0, 'a'], [1, 'b'], [2, 'b']]) ({ data } = await api.call('POST', `/api/games/${id}/deals`, { idx: i, taker, contract: 160, made: true }));
+  const g = data.games[0];
+  assert.notEqual(g.sa, null);
+  assert.deepEqual([g.scores[ids[0]], g.scores[ids[2]], g.scores[ids[4]]], [320, 0, 160]);
+});
+
+test('planification : tables de 6 seulement sur demande', async () => {
+  const api = await start();
+  const ev = await api.addEvent('Plan six');
+  let data;
+  const names = [...'ABCDEFGHIJ'];
+  for (const n of names) ({ data } = await api.call('POST', `/api/events/${ev}/players`, { name: n }));
+  const players = data.players.map(p => p.id);
+  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { players, rounds: 1 }));
+  assert.deepEqual(data.games.map(g => (g.six ? 6 : g.x ? 5 : 4)).sort(), [5, 5]);
+  await api.call('DELETE', `/api/events/${ev}/plan`);
+  ({ data } = await api.call('POST', `/api/events/${ev}/plan`, { players, rounds: 3, sixes: true }));
+  for (let r = 1; r <= 3; r++) assert.deepEqual(data.games.filter(g => g.round === r).map(g => (g.six ? 6 : g.x ? 5 : 4)).sort(), [4, 6]);
+  assert.equal(data.plan.partnerRepeats, 0);
+});

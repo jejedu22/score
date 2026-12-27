@@ -103,7 +103,7 @@ function createApp(db, options = {}) {
     const g = st.games?.find(x => x.id === gameId);
     if (!g) throw new HttpError(404, 'Partie introuvable (supprimée ?).');
     const ev = st.events.find(e => e.id === g.eventId);
-    if (g.x || g.five) throw new HttpError(400, 'Les tables de 5 ne se jouent pas en ligne.');
+    if (g.x || g.five || g.six) throw new HttpError(400, 'Les tables de 5 ou de 6 ne se jouent pas en ligne.');
     if ([...g.a, ...g.b].some(id => !id)) throw new HttpError(400, 'Il faut 4 joueurs connus pour jouer en ligne.');
     return { g, ev };
   }
@@ -322,7 +322,7 @@ function createApp(db, options = {}) {
         .sort((x, y) => x.name.localeCompare(y.name, 'fr'));
       const me = claimOf(ev.id, device);
       const name = id => st.players.find(p => p.id === id)?.name ?? '?';
-      const games = st.games.filter(g => g.eventId === ev.id && g.sa === null && !g.x && !g.five && [...g.a, ...g.b].every(Boolean))
+      const games = st.games.filter(g => g.eventId === ev.id && g.sa === null && !g.x && !g.five && !g.six && [...g.a, ...g.b].every(Boolean))
         .sort((x, y) => (x.round ?? 0) - (y.round ?? 0) || (x.table ?? 0) - (y.table ?? 0))
         .map(g => ({ id: g.id, round: g.round, table: g.table, a: g.a.map(name), b: g.b.map(name),
           mine: !!me && [...g.a, ...g.b].includes(me), online: tables.has(g.id) || !!db.prepare('SELECT 1 FROM tables WHERE game_id = ?').get(g.id) }));

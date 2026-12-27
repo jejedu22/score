@@ -127,8 +127,26 @@
     return Object.keys(scores).filter(id => scores[id] > sorted[2]);
   }
 
+  // --- Table de 6 : 3 équipes fixes de 2 (A, B, C) ; à chaque donne deux équipes jouent et la troisième sort ---
+  // teams = [[a1, a2], [b1, b2], [c1, c2]]. Rotation : A contre B (C sort), B contre C (A sort), C contre A (B sort)…
+  // Plan de table : on s'assoit A1, B1, C1, A2, B2, C2 (sens des aiguilles d'une montre) ; partenaires face à
+  // face, et les 4 joueurs qui restent alternent toujours, quelle que soit l'équipe qui sort.
+  function sixSeats(teams, idx) {
+    const k = idx % 3;
+    return { a: teams[k], b: teams[(k + 1) % 3], out: teams[(k + 2) % 3], teams: [k, (k + 1) % 3, (k + 2) % 3] };
+  }
+  const sixOrder = ([[a1, a2], [b1, b2], [c1, c2]]) => [a1, b1, c1, a2, b2, c2];
+  // Nombre de donnes d'une partie à 6 en « nombre de donnes » : multiple de 3 le plus proche (au moins 3)
+  const sixRounds = value => Math.max(3, Math.round(value / 3) * 3);
+  // Équipe gagnante d'une table de 6 : le meilleur total, s'il est seul en tête (sinon personne)
+  function sixWinner(totals) {
+    const best = Math.max(...totals);
+    return totals.filter(t => t === best).length === 1 ? totals.indexOf(best) : -1;
+  }
+
   const api = { CAPOT, CONTRACTS, COINCHES, BELOTE, scoreDeal, checkDeal, isOver, split,
-    fiveSeats, fixedOrder, fiveRounds, fiveTotals, fiveOver, fiveWinners, pointsByPlayer };
+    fiveSeats, fixedOrder, fiveRounds, fiveTotals, fiveOver, fiveWinners, pointsByPlayer,
+    sixSeats, sixOrder, sixRounds, sixWinner };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Coinche = api;
 })(typeof window === 'undefined' ? globalThis : window);

@@ -118,3 +118,16 @@ test('table de 5 en places fixes : vis-à-vis, chacun passe une fois', () => {
   assert.equal(outs.size, 5);
   assert.deepEqual(Object.values(pairs), Array(5).fill(2));   // 5 paires de vis-à-vis, 2 fois chacune
 });
+
+test('table de 6 : rotation, plan de table, nombre de donnes, vainqueur', () => {
+  const T = [['a1', 'a2'], ['b1', 'b2'], ['c1', 'c2']];
+  assert.deepEqual([0, 1, 2, 3].map(k => { const s = C.sixSeats(T, k); return [s.a[0], s.b[0], s.out[0]]; }),
+    [['a1', 'b1', 'c1'], ['b1', 'c1', 'a1'], ['c1', 'a1', 'b1'], ['a1', 'b1', 'c1']]);
+  // Plan : partenaires face à face (3 places d'écart), les 4 joueurs restants alternent
+  const order = C.sixOrder(T);
+  assert.deepEqual(order, ['a1', 'b1', 'c1', 'a2', 'b2', 'c2']);
+  for (const [x, y] of T) assert.equal((order.indexOf(y) - order.indexOf(x) + 6) % 6, 3);
+  assert.deepEqual([C.sixRounds(4), C.sixRounds(8), C.sixRounds(10), C.sixRounds(1)], [3, 9, 9, 3]);
+  assert.equal(C.sixWinner([300, 200, 100]), 0);
+  assert.equal(C.sixWinner([200, 300, 300]), -1);
+});

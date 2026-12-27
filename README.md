@@ -127,6 +127,21 @@ tour ; la rotation est automatique (sur 5 donnes, chacun passe une fois et joue 
   face à face : on joue 2 fois avec chacun de ses 2 vis-à-vis, jamais avec ses voisins). Une table de 5 déjà
   commencée garde son mode si le réglage change.
 
+**Tables de 6** (événement individuel) : 3 équipes fixes de 2 (A, B, C) ; à chaque donne, deux équipes jouent
+et la troisième sort : A contre B (C sort), puis B contre C (A sort), puis C contre A (B sort), et ainsi de suite.
+- Plan de table (sur la feuille de points) : A1, B1, C1, A2, B2, C2 dans le sens des aiguilles d'une montre ;
+  partenaires face à face, personne ne bouge. Quelle que soit l'équipe qui sort, les 4 joueurs restants alternent.
+  La donne passe au joueur suivant qui joue.
+- Lancement à la main : case « Table de 6 » dans Nouvelle partie (à partir de 6 joueurs libres).
+- Planification : case « Tables de 6 » (désactivée par défaut) ; les autres joueurs jouent à 4 (ou à 5)
+  (10 → 4 + 6, 12 → 6 + 6, 14 → 4 + 4 + 6). Les équipes ne sont pas reformées d'un tour à l'autre tant que c'est possible.
+- Score : donne par donne sur la feuille (l'équipe qui sort marque 0), ou score final de chaque équipe.
+- Fin de partie (feuille) : en nombre de donnes, multiple de 3 le plus proche du réglage (chaque équipe sort
+  autant de fois) ; en points, dès qu'une équipe atteint l'objectif.
+- Classement : chaque joueur reçoit les points de son équipe ; seule l'équipe première marque une victoire
+  (égalité en tête : pas de vainqueur).
+- Un joueur qui part : le remplacer depuis Préparer → Joueurs. Les tables de 6 ne se jouent pas en ligne.
+
 **Modifier une partie enregistrée** : bouton « Modifier » dans l'historique (organisateur). Partie individuelle :
 joueurs et score ; table de 5 : joueurs (chacun reprend la place et les points de celui qu'il remplace, les
 donnes se corrigent sur la feuille) ; en équipes et en tournoi : score seulement (les joueurs viennent des équipes).

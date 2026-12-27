@@ -164,12 +164,14 @@ function openDb(dbPath) {
   }
   addColumn('event_players', 'gone', 'INTEGER NOT NULL DEFAULT 0');   // parti en cours d'événement
   addColumn('games', 'five', 'INTEGER');          // 1 : table de 5 (même si elle est passée à 4 après un départ)
-  addColumn('games', 'left_players', 'TEXT');     // départs en cours de partie : JSON [{ id, idx }] (idx = 1re donne sans lui)
+  addColumn('games', 'left_players', 'TEXT');
+  // Table de 6 : 3e équipe (c1, c2) ; à chaque donne deux équipes jouent et la troisième sort (pout, pout2)
+  addColumn('games', 'c1', 'TEXT REFERENCES players(id)'); addColumn('games', 'c2', 'TEXT REFERENCES players(id)');     // départs en cours de partie : JSON [{ id, idx }] (idx = 1re donne sans lui)
   db.exec('UPDATE games SET five = 1 WHERE x1 IS NOT NULL AND five IS NULL');
   // Joueurs de chaque donne (camp a, camp b, celui qui passe) : le décompte suit les joueurs réellement à la table
   addColumn('deals', 'pa1', 'TEXT'); addColumn('deals', 'pa2', 'TEXT');
   addColumn('deals', 'pb1', 'TEXT'); addColumn('deals', 'pb2', 'TEXT');
-  addColumn('deals', 'pout', 'TEXT');
+  addColumn('deals', 'pout', 'TEXT'); addColumn('deals', 'pout2', 'TEXT');
   // Donnes saisies avant : joueurs déduits de la table (sans départ possible à l'époque)
   for (const g of db.prepare(`SELECT DISTINCT g.id, a1, a2, b1, b2, x1, seats FROM games g JOIN deals d ON d.game_id = g.id
     WHERE d.pa1 IS NULL AND d.pb1 IS NULL`).all()) {
@@ -200,11 +202,12 @@ const round10 = n => Math.round(n / 10) * 10;
 const isId = v => typeof v === 'string' && /^[0-9a-f]{10}$/.test(v);
 
 // Scores tous deux vides → null (match en cours) ; sinon deux scores valides (arrondis à 10 si demandé)
-function parseScores(body, rounding = true) {
+function parseScores(body, rounding = true, three = false) {
   const empty = v => v === undefined || v === null || v === '';
-  if (empty(body.sa) && empty(body.sb)) return null;
-  if (empty(body.sa) || empty(body.sb)) throw new HttpError(400, 'Saisissez les deux scores');
-  const scores = [Number(body.sa), Number(body.sb)].map(n => (rounding ? round10(n) : n));
+  const keys = three ? ['sa', 'sb', 'sc'] : ['sa', 'sb'];
+  if (keys.every(k => empty(body[k]))) return null;
+  if (keys.some(k => empty(body[k]))) throw new HttpError(400, three ? 'Saisissez les trois scores' : 'Saisissez les deux scores');
+  const scores = keys.map(k => Number(body[k])).map(n => (rounding ? round10(n) : n));
   if (!scores.every(n => Number.isInteger(n) && n >= 0 && n <= MAX_SCORE))
     throw new HttpError(400, `Scores invalides (entre 0 et ${MAX_SCORE})`);
   return scores;
@@ -283,12 +286,12 @@ function createApp(db, options = {}) {
     const args = scope ? [scope] : [];
     // used : le joueur apparaît quelque part (sinon il peut être supprimé définitivement)
     const players = db.prepare(`SELECT id, name, EXISTS (SELECT 1 FROM event_players WHERE player_id = p.id)
-      OR EXISTS (SELECT 1 FROM games WHERE p.id IN (a1, a2, b1, b2, x1)) OR EXISTS (SELECT 1 FROM teams WHERE p.id IN (p1, p2)) AS used,
+      OR EXISTS (SELECT 1 FROM games WHERE p.id IN (a1, a2, b1, b2, x1, c1, c2)) OR EXISTS (SELECT 1 FROM teams WHERE p.id IN (p1, p2)) AS used,
       (SELECT COUNT(*) FROM event_players WHERE player_id = p.id) AS events
       FROM players p ORDER BY created_at, rowid`).all().map(p => ({ ...p, used: !!p.used }));
     const games = db.prepare(`SELECT * FROM games${only} ORDER BY created_at, rowid`).all(...args)
       .map(g => ({ id: g.id, eventId: g.event_id, a: [g.a1, g.a2], b: [g.b1, g.b2], x: g.x1, scores: g.scores ? JSON.parse(g.scores) : null,
-        seats: g.five ? g.seats ?? 'rotate' : null, five: !!g.five,
+        seats: g.five ? g.seats ?? 'rotate' : null, five: !!g.five, ...(g.c1 ? { six: true, c: [g.c1, g.c2] } : {}),
         left: g.left_players ? JSON.parse(g.left_players) : [],
         sa: g.sa, sb: g.sb,
         table: g.table_no, round: g.round, finishedAt: g.finished_at,
@@ -297,8 +300,9 @@ function createApp(db, options = {}) {
     const teams = db.prepare(`SELECT id, event_id AS eventId, name, p1, p2, grp FROM teams${only} ORDER BY created_at, rowid`).all(...args)
       .map(({ p1, p2, ...t }) => ({ ...t, players: [p1, p2] }));
     const deals = db.prepare(`SELECT game_id AS gameId, idx, taker, contract, coinche, belote, points, made, pa, pb,
-      pa1, pa2, pb1, pb2, pout FROM deals${scope ? ' WHERE game_id IN (SELECT id FROM games WHERE event_id = ?)' : ''} ORDER BY game_id, idx`).all(...args)
-      .map(({ pa1, pa2, pb1, pb2, pout, ...d }) => ({ ...d, made: !!d.made, a: [pa1, pa2], b: [pb1, pb2], out: pout }));
+      pa1, pa2, pb1, pb2, pout, pout2 FROM deals${scope ? ' WHERE game_id IN (SELECT id FROM games WHERE event_id = ?)' : ''} ORDER BY game_id, idx`).all(...args)
+      .map(({ pa1, pa2, pb1, pb2, pout, pout2, ...d }) => ({ ...d, made: !!d.made, a: [pa1, pa2], b: [pb1, pb2], out: pout,
+        ...(pout2 ? { out2: pout2 } : {}) }));
     const roster = db.prepare(`SELECT event_id AS eventId, player_id AS playerId, gone FROM event_players${only}`).all(...args)
       .map(r => ({ ...r, gone: !!r.gone }));
     return { ...base, players, games, rests, teams, deals, roster };
@@ -330,9 +334,15 @@ function createApp(db, options = {}) {
   const fivePlayers = g => [g.a1, g.a2, g.b1, g.b2, g.x1];
   const seatMode = g => g.seats ?? 'rotate';
   const leftOf = g => (g.left_players ? JSON.parse(g.left_players) : []);
-  const lineupOf = g => [g.a1, g.a2, g.b1, g.b2, g.x1].filter(Boolean);
-  // Camps de la donne idx d'après les joueurs actuellement à la table
-  const seatsFor = (g, idx) => (g.x1 ? coinche.fiveSeats(fivePlayers(g), idx, seatMode(g)) : { a: [g.a1, g.a2], b: [g.b1, g.b2], out: null });
+  const lineupOf = g => [g.a1, g.a2, g.b1, g.b2, g.x1, g.c1, g.c2].filter(Boolean);
+  // Table de 6 : 3 équipes fixes, une sort à chaque donne
+  const isSix = g => !!g.c1;
+  const sixTeams = g => [[g.a1, g.a2], [g.b1, g.b2], [g.c1, g.c2]];
+  // Camps de la donne idx d'après les joueurs actuellement à la table (out : celui ou ceux qui ne jouent pas)
+  const seatsFor = (g, idx) => (isSix(g) ? coinche.sixSeats(sixTeams(g), idx)
+    : g.x1 ? coinche.fiveSeats(fivePlayers(g), idx, seatMode(g)) : { a: [g.a1, g.a2], b: [g.b1, g.b2], out: null });
+  // Scores individuels d'une table de 6 saisie à la main (score final de chaque équipe)
+  const sixScoresMap = (g, scores) => Object.fromEntries(sixTeams(g).flatMap((t, i) => t.map(id => [id, scores[i]])));
   const dealRows = gameId => db.prepare('SELECT pa, pb, pa1, pa2, pb1, pb2 FROM deals WHERE game_id = ? ORDER BY idx').all(gameId)
     .map(d => ({ pa: d.pa, pb: d.pb, a: [d.pa1, d.pa2], b: [d.pb1, d.pb2] }));
   // Points de chaque joueur d'après les donnes jouées (les joueurs actuels de la table figurent, même à 0)
@@ -357,14 +367,21 @@ function createApp(db, options = {}) {
   }
   // Remplace un joueur dans les donnes d'une partie (deux passes : un échange de places reste juste)
   function renameInDeals(gameId, from, to) {
-    for (const c of ['pa1', 'pa2', 'pb1', 'pb2', 'pout'])
+    for (const c of ['pa1', 'pa2', 'pb1', 'pb2', 'pout', 'pout2'])
       db.prepare(`UPDATE deals SET ${c} = ? WHERE game_id = ? AND ${c} = ?`).run('~' + to, gameId, from);
   }
-  const settleDealRenames = gameId => { for (const c of ['pa1', 'pa2', 'pb1', 'pb2', 'pout'])
+  const settleDealRenames = gameId => { for (const c of ['pa1', 'pa2', 'pb1', 'pb2', 'pout', 'pout2'])
     db.prepare(`UPDATE deals SET ${c} = substr(${c}, 2) WHERE game_id = ? AND ${c} LIKE '~%'`).run(gameId); };
   // Fin de partie en saisie donne par donne
   function checkEnd(g, ev) {
     const deals = dealRows(g.id), n = deals.length, end = { type: ev.end_type, value: ev.end_value };
+    if (isSix(g)) {
+      // Table de 6 : en donnes, multiple de 3 (chaque équipe sort autant de fois) ; en points, dès qu'une équipe atteint l'objectif
+      const pts = pointsMap(g, deals);
+      const over = end.type === 'rounds' ? n >= coinche.sixRounds(end.value) : n > 0 && lineupOf(g).some(id => pts[id] >= end.value);
+      if (over) finishGame(g, 0, 0, pts);
+      return;
+    }
     if (isFive(g)) {
       // Table de 5 : en donnes, multiple de 5 ; en points, en fin de tour de 5 donnes (à tout moment une fois passée à 4)
       const pts = pointsMap(g, deals);
@@ -380,19 +397,22 @@ function createApp(db, options = {}) {
     }
   }
   // Tours planifiés : insertion (planification, ou replanification après un départ)
-  function insertRounds(ev, players, rounds, first, fives) {
-    const games = db.prepare('SELECT a1, a2, b1, b2, x1 FROM games WHERE event_id = ?').all(ev.id)
-      .map(g => [g.a1, g.a2, g.b1, g.b2, g.x1]);
+  function insertRounds(ev, players, rounds, first, fives, sixes = false) {
+    const games = db.prepare('SELECT a1, a2, b1, b2, x1, c1, c2 FROM games WHERE event_id = ?').all(ev.id)
+      .map(g => (g.c1 ? [g.a1, g.a2, g.b1, g.b2, g.c1, g.c2] : [g.a1, g.a2, g.b1, g.b2, g.x1]));
     const rests = db.prepare('SELECT player_id FROM rests WHERE event_id = ?').all(ev.id).map(r => r.player_id);
-    const result = planner.plan(players, rounds, { games, rests }, Math.random, { fives });
+    const result = planner.plan(players, rounds, { games, rests }, Math.random, { fives, sixes });
     const now = Date.now();
-    const addGame = db.prepare(`INSERT INTO games (id, event_id, a1, a2, b1, b2, x1, seats, five, table_no, round, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const addGame = db.prepare(`INSERT INTO games (id, event_id, a1, a2, b1, b2, x1, seats, five, table_no, round, created_at, c1, c2)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const addRest = db.prepare('INSERT INTO rests (event_id, round, player_id) VALUES (?, ?, ?)');
     enroll(ev.id, players);
     result.rounds.forEach(({ tables, rest }, i) => {
-      tables.forEach((t, j) => addGame.run(uid(), ev.id, t[0], t[1], t[2], t[3], t[4] ?? null, t[4] ? newSeats(ev) : null,
-        t[4] ? 1 : null, j + 1, first + i, now));
+      tables.forEach((t, j) => {
+        const six = t.length === 6, five = t.length === 5;
+        addGame.run(uid(), ev.id, t[0], t[1], t[2], t[3], five ? t[4] : null, five ? newSeats(ev) : null,
+          five ? 1 : null, j + 1, first + i, now, six ? t[4] : null, six ? t[5] : null);
+      });
       rest.forEach(id => addRest.run(ev.id, first + i, id));
     });
     return result;
@@ -558,7 +578,7 @@ function createApp(db, options = {}) {
       // tables de 5 plutôt que des joueurs au repos, sauf demande contraire
       const first = (db.prepare('SELECT MAX(round) AS r FROM games WHERE event_id = ?').get(params.id).r ?? 0) + 1;
       let result;
-      transaction(() => { result = insertRounds(ev, players, rounds, first, body.fives !== false); });
+      transaction(() => { result = insertRounds(ev, players, rounds, first, body.fives !== false, body.sixes === true); });
       return { ...getState(), plan: { from: first, to: first + rounds - 1,
         partnerRepeats: result.partnerRepeats, opponentRepeats: result.opponentRepeats } };
     },
@@ -733,7 +753,7 @@ function createApp(db, options = {}) {
       const only = scope === 'all' ? '' : ' AND sa IS NULL';
       transaction(() => {
         if (created) db.prepare('INSERT INTO players (id, name, created_at) VALUES (?, ?, ?)').run(created.id, created.name, Date.now());
-        for (const g of db.prepare(`SELECT * FROM games WHERE event_id = ? AND ? IN (a1, a2, b1, b2, x1)${only}`).all(ev.id, old)) {
+        for (const g of db.prepare(`SELECT * FROM games WHERE event_id = ? AND ? IN (a1, a2, b1, b2, x1, c1, c2)${only}`).all(ev.id, old)) {
           const n = db.prepare('SELECT COUNT(*) AS n FROM deals WHERE game_id = ?').get(g.id).n;
           if (scope === 'all') { renameInDeals(g.id, old, by); settleDealRenames(g.id); }
           // Partie commencée : l'ancien joueur garde les points des donnes jouées, le remplaçant prend la suite
@@ -743,7 +763,7 @@ function createApp(db, options = {}) {
           renameInDeals(g.id, old, by); settleDealRenames(g.id);
           db.prepare('UPDATE games SET left_players = ? WHERE id = ?').run(JSON.stringify(leftOf(g).map(l => (l.id === old ? { ...l, id: by } : l))), g.id);
         }
-        for (const c of ['a1', 'a2', 'b1', 'b2', 'x1'])
+        for (const c of ['a1', 'a2', 'b1', 'b2', 'x1', 'c1', 'c2'])
           db.prepare(`UPDATE games SET ${c} = ? WHERE event_id = ? AND ${c} = ?${only}`).run(by, ev.id, old);
         for (const c of ['p1', 'p2']) db.prepare(`UPDATE teams SET ${c} = ? WHERE event_id = ? AND ${c} = ?`).run(by, ev.id, old);
         // Tables de 5 terminées : les totaux individuels suivent le joueur
@@ -757,7 +777,7 @@ function createApp(db, options = {}) {
           : ' AND round IN (SELECT round FROM games WHERE event_id = rests.event_id AND sa IS NULL AND round IS NOT NULL)')).run(by, ev.id, old);
         enroll(ev.id, [by]);
         // L'ancien joueur reste inscrit s'il garde des parties jouées ou des points (son classement en tient compte)
-        if (!db.prepare(`SELECT 1 FROM games WHERE event_id = ? AND (? IN (a1, a2, b1, b2, x1) OR left_players LIKE '%' || ? || '%')`).get(ev.id, old, old)) {
+        if (!db.prepare(`SELECT 1 FROM games WHERE event_id = ? AND (? IN (a1, a2, b1, b2, x1, c1, c2) OR left_players LIKE '%' || ? || '%')`).get(ev.id, old, old)) {
           db.prepare('DELETE FROM rests WHERE event_id = ? AND player_id = ?').run(ev.id, old);
           db.prepare('DELETE FROM event_players WHERE event_id = ? AND player_id = ?').run(ev.id, old);
         }
@@ -777,6 +797,7 @@ function createApp(db, options = {}) {
       const ev = assertOpen(getEvent(g.event_id));
       if (g.sa !== null) throw new HttpError(409, 'Cette partie est terminée.');
       if (ev.mode === 'team' || g.stage) throw new HttpError(400, "Dans un événement par équipes, modifiez plutôt l'équipe.");
+      if (isSix(g)) throw new HttpError(400, 'Table de 6 : remplacez plutôt le joueur depuis la liste des joueurs de l\'événement (il garde ses points).');
       const pid = body.player;
       if (!isId(pid) || !lineupOf(g).includes(pid)) throw new HttpError(400, "Ce joueur n'est pas à cette table.");
       const n = db.prepare('SELECT COUNT(*) AS n FROM deals WHERE game_id = ?').get(g.id).n;
@@ -803,7 +824,7 @@ function createApp(db, options = {}) {
           if (!by) created = { id: (by = uid()), name };
         }
         if (lineupOf(g).includes(by) || leftOf(g).some(l => l.id === by)) throw new HttpError(409, `« ${playerName(by)} » joue déjà à cette table.`);
-        if (db.prepare(`SELECT 1 FROM games g WHERE event_id = ? AND sa IS NULL AND id != ? AND ? IN (a1, a2, b1, b2, x1)
+        if (db.prepare(`SELECT 1 FROM games g WHERE event_id = ? AND sa IS NULL AND id != ? AND ? IN (a1, a2, b1, b2, x1, c1, c2)
           AND EXISTS (SELECT 1 FROM deals WHERE game_id = g.id)`).get(ev.id, g.id, by))
           throw new HttpError(409, `« ${playerName(by)} » joue une autre partie en ce moment.`);
       }
@@ -845,7 +866,7 @@ function createApp(db, options = {}) {
 
         // Tours suivants : le nouveau venu y prend la place de celui qui part ; sinon il en est retiré
         if (mode === 'replace' && !wasIn) {
-          for (const c of ['a1', 'a2', 'b1', 'b2', 'x1'])
+          for (const c of ['a1', 'a2', 'b1', 'b2', 'x1', 'c1', 'c2'])
             db.prepare(`UPDATE games SET ${c} = ? WHERE event_id = ? AND ${c} = ? AND sa IS NULL AND id != ?
               AND NOT EXISTS (SELECT 1 FROM deals WHERE game_id = games.id)`).run(by, ev.id, pid, g.id);
           if (g.round !== null) db.prepare('UPDATE rests SET player_id = ? WHERE event_id = ? AND player_id = ? AND round > ?').run(by, ev.id, pid, g.round);
@@ -857,11 +878,12 @@ function createApp(db, options = {}) {
             const marks = later.map(() => '?').join(', ');
             const fives = !!db.prepare(`SELECT 1 FROM games WHERE event_id = ? AND round IN (${marks}) AND x1 IS NOT NULL`).get(ev.id, ...later)
               || !db.prepare(`SELECT 1 FROM rests WHERE event_id = ? AND round IN (${marks})`).get(ev.id, ...later);
+            const sixes = !!db.prepare(`SELECT 1 FROM games WHERE event_id = ? AND round IN (${marks}) AND c1 IS NOT NULL`).get(ev.id, ...later);
             db.prepare(`DELETE FROM games WHERE event_id = ? AND round IN (${marks})`).run(ev.id, ...later);
             db.prepare(`DELETE FROM rests WHERE event_id = ? AND round IN (${marks})`).run(ev.id, ...later);
             const players = db.prepare('SELECT player_id FROM event_players WHERE event_id = ? AND gone = 0').all(ev.id).map(r => r.player_id);
             if (players.length >= 4) {
-              const r = insertRounds(ev, players, later.length, later[0], fives);
+              const r = insertRounds(ev, players, later.length, later[0], fives, sixes);
               replanned = { from: later[0], to: later[0] + later.length - 1, partnerRepeats: r.partnerRepeats };
             }
           }
@@ -873,7 +895,7 @@ function createApp(db, options = {}) {
     'DELETE /api/events/:id/players/:player': ({ params }) => {
       const ev = assertOpen(getEvent(params.id));
       const pid = params.player;
-      if (db.prepare('SELECT 1 FROM games WHERE event_id = ? AND ? IN (a1, a2, b1, b2, x1)').get(ev.id, pid))
+      if (db.prepare('SELECT 1 FROM games WHERE event_id = ? AND ? IN (a1, a2, b1, b2, x1, c1, c2)').get(ev.id, pid))
         throw new HttpError(409, 'Ce joueur a des parties (jouées ou planifiées) dans cet événement : supprimez-les d\'abord.');
       const team = db.prepare('SELECT name FROM teams WHERE event_id = ? AND ? IN (p1, p2)').get(ev.id, pid);
       if (team) throw new HttpError(409, `Ce joueur fait partie de l'équipe « ${team.name} ».`);
@@ -907,7 +929,7 @@ function createApp(db, options = {}) {
     },
 
     'DELETE /api/players/:id': ({ params }) => {
-      const used = db.prepare('SELECT 1 FROM games WHERE ? IN (a1, a2, b1, b2, x1) LIMIT 1').get(params.id);
+      const used = db.prepare('SELECT 1 FROM games WHERE ? IN (a1, a2, b1, b2, x1, c1, c2) LIMIT 1').get(params.id);
       if (used) throw new HttpError(409, "Ce joueur a des parties enregistrées dans un événement : supprimez-les d'abord.");
       const team = db.prepare('SELECT name FROM teams WHERE ? IN (p1, p2)').get(params.id);
       if (team) throw new HttpError(409, `Ce joueur fait partie de l'équipe « ${team.name} » : retirez-la d'abord.`);
@@ -937,16 +959,21 @@ function createApp(db, options = {}) {
       } else {
         if (!Array.isArray(a) || !Array.isArray(b) || a.length !== 2 || b.length !== 2)
           throw new HttpError(400, 'Il faut 2 joueurs par équipe');
-        // Table de 5 (facultatif) : un 5e joueur, qui tourne avec les autres à chaque donne
-        const ids = [...a, ...b, ...(body.x ? [body.x] : [])];
+        if (body.c !== undefined && body.c !== null && (!Array.isArray(body.c) || body.c.length !== 2)) throw new HttpError(400, 'Il faut 2 joueurs par équipe');
+        if (body.c && body.x) throw new HttpError(400, 'Table de 5 ou de 6 : choisissez l\'une ou l\'autre.');
+        // Table de 5 (facultatif) : un 5e joueur, qui tourne avec les autres à chaque donne ;
+        // table de 6 (facultatif) : une 3e équipe, une équipe sort à chaque donne
+        const ids = [...a, ...b, ...(body.x ? [body.x] : []), ...(body.c ?? [])];
         if (!ids.every(isId) || new Set(ids).size !== ids.length) throw new HttpError(400, `Il faut ${ids.length} joueurs différents`);
         const known = db.prepare(`SELECT COUNT(*) AS n FROM players WHERE id IN (${ids.map(() => '?').join()})`).get(...ids).n;
         if (known !== ids.length) throw new HttpError(400, 'Joueur inconnu (supprimé depuis un autre appareil ?)');
       }
       const x = ev.mode === 'team' ? null : body.x || null;
-      const ids = [...a, ...b, ...(x ? [x] : [])];
+      const c = ev.mode === 'team' ? null : body.c || null;
+      const ids = [...a, ...b, ...(x ? [x] : []), ...(c ?? [])];
       const scores = parseScores(body, !!ev.rounding);
       if (x && scores) throw new HttpError(400, 'Une table de 5 se joue avec la feuille de points (donne par donne) : laissez le score vide.');
+      if (c && scores) throw new HttpError(400, 'Table de 6 : saisissez le score à la fin de la partie (laissez-le vide ici).');
       const now = Date.now();
       transaction(() => {
         // Un joueur ne peut pas être à deux tables à la fois : matchs ajoutés à la main en cours
@@ -956,7 +983,7 @@ function createApp(db, options = {}) {
         for (const g of pending.filter(g => g.round === null || g.round === round)) {
           // En équipes, on contrôle les équipes (leurs joueurs peuvent ne pas être renseignés)
           const who = teams ? teams.find(t => [g.team_a, g.team_b].includes(t.id))?.name
-            : playerName(ids.find(id => [g.a1, g.a2, g.b1, g.b2, g.x1].includes(id)));
+            : playerName(ids.find(id => lineupOf(g).includes(id)));
           if (who) throw new HttpError(409, `${who} joue déjà à la table ${g.table_no}${g.round ? ` (tour ${g.round})` : ''}.`);
         }
         // Match en cours : première table libre (sans reprendre un numéro de table d'un tour planifié)
@@ -965,8 +992,10 @@ function createApp(db, options = {}) {
           const used = new Set(pending.map(g => g.table_no));
           for (table = 1; used.has(table); table++);
         }
-        insertGame.run(uid(), eventId, ...a, ...b, scores?.[0] ?? null, scores?.[1] ?? null, table, null, now,
+        const id = uid();
+        insertGame.run(id, eventId, ...a, ...b, scores?.[0] ?? null, scores?.[1] ?? null, table, null, now,
           scores ? now : null, ...teamIds, null, null, null, null, x, x ? newSeats(ev) : null, x ? 1 : null);
+        if (c) db.prepare('UPDATE games SET c1 = ?, c2 = ? WHERE id = ?').run(c[0], c[1], id);
         enroll(eventId, ids);
       });
       return getState();
@@ -977,6 +1006,16 @@ function createApp(db, options = {}) {
       if (!g) throw new HttpError(404, 'Partie introuvable (annulé depuis un autre appareil ?)');
       const ev = assertOpen(getEvent(g.event_id));
       if (isFive(g)) throw new HttpError(400, 'Une table de 5 se joue avec la feuille de points (donne par donne).');
+      if (isSix(g)) {
+        // Table de 6 : score final de chaque équipe (chaque joueur prend le score de son équipe)
+        const sc = parseScores(body, !!ev.rounding, true);
+        if (!sc) throw new HttpError(400, 'Saisissez les trois scores');
+        if (db.prepare('SELECT 1 FROM deals WHERE game_id = ?').get(g.id)) throw new HttpError(409, 'Cette partie se compte sur la feuille de points.');
+        const done = db.prepare('UPDATE games SET sa = 0, sb = 0, scores = ?, finished_at = ? WHERE id = ? AND sa IS NULL')
+          .run(JSON.stringify(sixScoresMap(g, sc)), Date.now(), g.id).changes;
+        if (!done) throw new HttpError(409, 'Le score de cette partie a déjà été saisi (depuis un autre appareil ?)');
+        return getState();
+      }
       const scores = parseScores(body, !!ev.rounding);
       if (!scores) throw new HttpError(400, 'Saisissez les deux scores');
       if (g.stage === 'ko' && scores[0] === scores[1]) throw new HttpError(400, "Pas d'égalité en phase finale : il faut un vainqueur.");
@@ -998,6 +1037,19 @@ function createApp(db, options = {}) {
       const g = gameOf(params.id);
       const ev = assertOpen(getEvent(g.event_id));
       if (g.sa === null) throw new HttpError(409, "Cette partie n'est pas terminée : saisissez son score dans l'onglet Partie.");
+      if (isSix(g)) {
+        // Table de 6 : correction des trois scores d'équipe (sans feuille de points) ; les joueurs se changent par « Remplacer »
+        if (body.a !== undefined || body.b !== undefined) throw new HttpError(400, 'Table de 6 : remplacez un joueur depuis la liste des joueurs de l\'événement.');
+        if (db.prepare('SELECT 1 FROM deals WHERE game_id = ?').get(g.id))
+          throw new HttpError(400, 'Table de 6 : corrigez les donnes sur la feuille de points (annuler la dernière donne rouvre la partie).');
+        const sc = parseScores(body, !!ev.rounding, true);
+        if (!sc) throw new HttpError(400, 'Saisissez les trois scores');
+        const cur = JSON.parse(g.scores ?? '{}'), now = sixTeams(g).map(t => cur[t[0]] ?? 0);
+        if (!Array.isArray(body.from) || body.from.join() !== now.join())
+          throw new HttpError(409, `Le score a été modifié entre-temps (${now.join(' – ')}) : vérifiez avant de corriger.`);
+        db.prepare('UPDATE games SET scores = ? WHERE id = ?').run(JSON.stringify(sixScoresMap(g, sc)), g.id);
+        return getState();
+      }
       // Joueurs (facultatif) : seulement pour une partie individuelle hors tournoi ; même nombre de joueurs
       const oldIds = [g.a1, g.a2, g.b1, g.b2, ...(isFive(g) ? [g.x1] : [])];
       let ids = null;
@@ -1066,9 +1118,10 @@ function createApp(db, options = {}) {
       const seats = seatsFor(g, count);
       transaction(() => {
         db.prepare(`INSERT INTO deals (game_id, idx, taker, contract, coinche, belote, points, made, pa, pb, created_at,
-          pa1, pa2, pb1, pb2, pout) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(g.id, count, deal.taker, deal.contract,
+          pa1, pa2, pb1, pb2, pout, pout2) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(g.id, count, deal.taker, deal.contract,
           deal.coinche, deal.belote, deal.contract === coinche.CAPOT || settings.count === 'contract' ? null : deal.points, made ? 1 : 0,
-          pa, pb, Date.now(), seats.a[0], seats.a[1], seats.b[0], seats.b[1], seats.out ?? null);
+          pa, pb, Date.now(), seats.a[0], seats.a[1], seats.b[0], seats.b[1],
+          Array.isArray(seats.out) ? seats.out[0] : seats.out ?? null, Array.isArray(seats.out) ? seats.out[1] : null);
         checkEnd(g, ev);
       });
       return getState();
