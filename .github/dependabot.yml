@@ -1,0 +1,15 @@
+# Propose les mises à jour chaque lundi ; les bases de données ne changent pas de version majeure automatiquement.
+version: 2
+updates:
+- package-ecosystem: docker
+  directory: /
+  schedule:
+    interval: weekly
+    day: monday
+  groups:
+    correctifs:
+      patterns:
+      - '*'
+      update-types:
+      - minor
+      - patch
