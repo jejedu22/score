@@ -19,13 +19,14 @@ class Counter extends Map {
 
 // history : parties déjà jouées ou prévues ([a1, a2, b1, b2] ou [a1, a2, b1, b2, x]) et repos passés (ids)
 function countHistory(games, rests) {
-  const partner = new Counter(), opponent = new Counter(), rest = new Counter(), five = new Counter();
+  const partner = new Counter(), opponent = new Counter(), rest = new Counter(), five = new Counter(), six = new Counter();
   for (const g of games) {
-    if (g.length === 5 && g[4]) addFive(g, opponent, five);
+    if (g.length === 6 && g[4]) addSix(g, partner, opponent, six);
+    else if (g.length === 5 && g[4]) addFive(g, opponent, five);
     else addTable(g.slice(0, 4), partner, opponent);
   }
   for (const id of rests) rest.add(id);
-  return { partner, opponent, rest, five };
+  return { partner, opponent, rest, five, six };
 }
 
 // Table de 5 : chacun y joue une donne avec chacun des autres ; on la compte comme une rencontre
@@ -51,6 +52,42 @@ function bestFives(list, hist, rng) {
     for (let t = 0; t < cur.length; t += 5) tables.push(cur.slice(t, t + 5));
     const cost = tables.reduce((c, t) => c + fiveCost(t, hist), 0);
     if (cost < bestCost) { best = tables; bestCost = cost; }
+  }
+  return best;
+}
+
+// Table de 6 : 3 équipes de 2 ([a1, a2, b1, b2, c1, c2]) ; chaque équipe rencontre les deux autres
+const sixTeamsOf = t => [t.slice(0, 2), t.slice(2, 4), t.slice(4, 6)];
+const sixOpponents = teams => [[0, 1], [0, 2], [1, 2]].flatMap(([i, j]) => teams[i].flatMap(x => teams[j].map(y => pairKey(x, y))));
+function addSix(table, partner, opponent, six) {
+  const teams = sixTeamsOf(table);
+  for (const [x, y] of teams) partner.add(pairKey(x, y));
+  for (const k of sixOpponents(teams)) opponent.add(k);
+  for (const id of table) six.add(id);
+}
+function sixCost(table, { partner, opponent }) {
+  const teams = sixTeamsOf(table);
+  return teams.reduce((c, [x, y]) => c + PARTNER_WEIGHT * partner.get(pairKey(x, y)), 0)
+    + sixOpponents(teams).reduce((c, k) => c + opponent.get(k), 0);
+}
+// Répartit les joueurs choisis en tables de 6 (mélanges aléatoires, on garde le moins coûteux)
+function bestSixes(list, hist, rng) {
+  let best = null, bestCost = Infinity;
+  for (let r = 0; r < RESTARTS * 8 && bestCost > 0; r++) {
+    const cur = shuffle(list, rng), tables = [];
+    for (let t = 0; t < cur.length; t += 6) tables.push(cur.slice(t, t + 6));
+    const cost = tables.reduce((c, t) => c + sixCost(t, hist), 0);
+    if (cost < bestCost) { best = tables; bestCost = cost; }
+  }
+  return best;
+}
+// Nombre de tables de 6 (option) : celui qui laisse le moins de joueurs au repos (les autres jouent à 4,
+// ou à 5 si c'est permis) ; à égalité, le plus de tables de 6
+function sixTables(n, fives) {
+  let best = 0, bestRest = Infinity;
+  for (let s = Math.floor(n / 6); s >= 0; s--) {
+    const left = n - 6 * s, f = fives ? fiveTables(left) : 0, rest = (left - 5 * f) % 4;
+    if (rest < bestRest) { best = s; bestRest = rest; }
   }
   return best;
 }
@@ -117,12 +154,15 @@ function pickRest(players, count, rest, rng) {
  * players : ids des joueurs présents (≥ 4) ; rounds : nombre de tours ;
  * past : { games: [[a1, a2, b1, b2(, x)], …], rests: [id, …] } déjà joués ou prévus dans l'événement.
  * options.fives : tables de 5 plutôt que des joueurs au repos (par défaut oui).
+ * options.sixes : tables de 6 (3 équipes de 2, une sort à chaque donne) quand c'est possible (par défaut non).
  * Retourne { rounds: [{ tables: [[a1, a2, b1, b2], … puis [a1, a2, b1, b2, x], …], rest: [ids] }],
  *   partnerRepeats, opponentRepeats } (répétitions comptées sur les tables de 4).
  */
 function plan(players, rounds, past = { games: [], rests: [] }, rng = Math.random, options = {}) {
-  const fives = options.fives === false ? 0 : fiveTables(players.length);
-  const restCount = (players.length - 5 * fives) % 4;
+  const sixes = options.sixes ? sixTables(players.length, options.fives !== false) : 0;
+  const others = players.length - 6 * sixes;
+  const fives = options.fives === false ? 0 : fiveTables(others);
+  const restCount = (others - 5 * fives) % 4;
   let best = null;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const hist = countHistory(past.games, past.rests);
@@ -131,10 +171,13 @@ function plan(players, rounds, past = { games: [], rests: [] }, rng = Math.rando
     for (let r = 0; r < rounds; r++) {
       const rest = pickRest(players, restCount, hist.rest, rng);
       const present = players.filter(p => !rest.includes(p));
-      // Tables de 5 : ceux qui y ont le moins joué
-      const fivers = pickRest(present, 5 * fives, hist.five, rng);
+      // Tables de 6 puis de 5 : ceux qui y ont le moins joué
+      const sixers = pickRest(present, 6 * sixes, hist.six, rng);
+      const sixList = sixes ? bestSixes(sixers, hist, rng) : [];
+      const rem = present.filter(p => !sixers.includes(p));
+      const fivers = pickRest(rem, 5 * fives, hist.five, rng);
       const fiveList = fives ? bestFives(fivers, hist, rng) : [];
-      const { order } = bestRound(present.filter(p => !fivers.includes(p)), hist, rng);
+      const { order } = bestRound(rem.filter(p => !fivers.includes(p)), hist, rng);
       const tables = [];
       for (let t = 0; t < order.length; t += 4) {
         const table = order.slice(t, t + 4);
@@ -145,6 +188,11 @@ function plan(players, rounds, past = { games: [], rests: [] }, rng = Math.rando
         tables.push(table);
       }
       for (const t of fiveList) { addFive(t, hist.opponent, hist.five); tables.push(t); }
+      for (const t of sixList) {
+        partnerRepeats += sixTeamsOf(t).filter(([x, y]) => hist.partner.get(pairKey(x, y)) > 0).length;
+        addSix(t, hist.partner, hist.opponent, hist.six);
+        tables.push(t);
+      }
       for (const id of rest) hist.rest.add(id);
       out.push({ tables, rest });
     }
