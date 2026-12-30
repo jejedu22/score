@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm test
+
+  docker:
+    name: Image Docker et démarrage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configuration factice
+        run: |
+          cat > .env <<'EOF'
+          APP_DOMAIN=belote.example.com
+          JEU_DOMAIN=jeu.belote.example.com
+          ROUTER_NAME=belote
+          TRAEFIK_NETWORK=traefik
+          TRAEFIK_ENTRYPOINT=websecure
+          TRAEFIK_CERTRESOLVER=letsencrypt
+          BASIC_AUTH_USERS=ci:ci
+          EOF
+          docker network create traefik
+      - name: Construire et démarrer
+        run: docker compose up -d --build --wait --wait-timeout 600
+      - name: Vérifier que l'application répond
+        run: |
+          for url in http://score:3000/healthz http://jeu:3001/healthz; do
+            code=$(docker run --rm --network traefik curlimages/curl -s -o /dev/null -w '%{http_code}' \
+              --retry 30 --retry-delay 3 --retry-all-errors "$url") || true
+            echo "$url -> $code"
+            case "$code" in 2??|3??|4??) ;; *) exit 1 ;; esac
+          done
+      - name: Journaux en cas d'échec
+        if: failure()
+        run: docker compose logs --tail 200
